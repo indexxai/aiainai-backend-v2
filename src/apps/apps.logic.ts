@@ -42,7 +42,9 @@ export type BuildEvent =
   | { type: 'file-end'; path: string; content: string }
   | { type: 'delete'; path: string };
 
-const OPEN = /<<<FILE\s+([^>\n]+?)\s*>>>\n/;
+// Models sometimes drop the word FILE (`<<<index.html>>>`), so it is optional; the path must look
+// like a file (a dot or a slash), which keeps `<<<END>>>` and `<<<DELETE x>>>` out.
+const OPEN = /<<<(?:FILE\s+)?(?!DELETE\s)(?!END\b)([^>\n<]*[./][^>\n<]*?)\s*>>>[ \t]*\r?\n/;
 const DELETE = /<<<DELETE\s+([^>\n]+?)\s*>>>\n?/;
 const CLOSE = '\n<<<END>>>';
 
@@ -158,12 +160,12 @@ Back end (only when the app needs to store shared data, accounts or server logic
 
 Reply format (exactly):
 1. One or two plain sentences saying what you are building or changing.
-2. For every file you create or change, the WHOLE file:
+2. For every file you create or change, the WHOLE file, using these markers exactly (the word FILE is required, each marker on its own line):
 <<<FILE path/name.ext>>>
 file contents
 <<<END>>>
 3. To remove a file: <<<DELETE path/name.ext>>>
-Only output files that change. Paths are relative, with no leading slash and no hidden (dot) files. Add a top-level README.md (what it is, how to run it) when starting a new app. Nothing after the last file.`;
+Only output files that change. Paths are relative, with no leading slash and no hidden (dot) files. Add a top-level README.md (what it is, how to run it) when starting a new app. Never write a marker without the word FILE (not <<<index.html>>>), never wrap files in code fences, and write nothing after the last file.`;
 
 /** The user's turn: the current files (so edits build on them) plus the request. */
 export function buildPrompt(files: AppFile[], request: string): string {

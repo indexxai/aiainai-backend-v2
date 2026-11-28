@@ -55,6 +55,20 @@ describe('BuildParser', () => {
     expect(ends(ev)).toHaveLength(0);
   });
 
+  it('accepts a marker without the word FILE, as real models sometimes write it', () => {
+    const lazy =
+      'Building.\n<<<README.md>>>\n# App\n<<<END>>>\n<<<src/app.js>>>\nlet n = 0;\n<<<END>>>\n<<<DELETE old.js>>>\n';
+    for (const size of [1, 4, 9, 1000]) {
+      const chunks = lazy.match(new RegExp(`[\\s\\S]{1,${size}}`, 'g')) ?? [];
+      const ev = run(chunks);
+      expect(ends(ev)).toEqual([
+        { type: 'file-end', path: 'README.md', content: '# App' },
+        { type: 'file-end', path: 'src/app.js', content: 'let n = 0;' },
+      ]);
+      expect(ev.at(-1)).toEqual({ type: 'delete', path: 'old.js' });
+    }
+  });
+
   it('skips files with unsafe paths', () => {
     const ev = run(['<<<FILE ../evil.sh>>>\nrm -rf\n<<<END>>>\n<<<FILE ok.txt>>>\nfine\n<<<END>>>\n']);
     expect(ends(ev).map((e) => (e as { path: string }).path)).toEqual(['ok.txt']);
