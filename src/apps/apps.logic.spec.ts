@@ -1,0 +1,98 @@
+import { unzipSync, strFromU8 } from 'fflate';
+import { describe, expect, it } from 'vitest';
+import {
+  BUILD_SYSTEM,
+  BuildParser,
+  cleanPath,
+  slug,
+  upsertFile,
+  zipApp,
+  MAX_FILES,
+  type BuildEvent,
+} from './apps.logic.js';
+
+const run = (chunks: string[]): BuildEvent[] => {
+  const p = new BuildParser();
+  return [...chunks.flatMap((c) => p.push(c)), ...p.finish()];
+};
+const ends = (ev: BuildEvent[]) => ev.filter((e) => e.type === 'file-end');
+
+describe('cleanPath', () => {
+  it('accepts simple relative paths and rejects unsafe ones', () => {
+    expect(cleanPath('index.html')).toBe('index.html');
+    expect(cleanPath('./css/app.css')).toBe('css/app.css');
+    for (const bad of ['../x', '/etc/passwd', 'a/../b', '.env', 'a//b', 'sp ace.js', '', 'a/.git/x'])
+      expect(cleanPath(bad)).toBeNull();
+  });
+});
+
+describe('BuildParser', () => {
+  const text =
+    'Making a counter.\n<<<FILE index.html>>>\n<h1>Hi</h1>\n<<<END>>>\n<<<FILE app.js>>>\nlet n = 0;\n<<<END>>>\n<<<DELETE old.js>>>\n';
+
+  it('reads notes, files and deletes', () => {
+    const ev = run([text]);
+    expect(ev[0]).toEqual({ type: 'note', text: 'Making a counter.\n' });
+    expect(ends(ev)).toEqual([
+      { type: 'file-end', path: 'index.html', content: '<h1>Hi</h1>' },
+      { type: 'file-end', path: 'app.js', content: 'let n = 0;' },
+    ]);
+    expect(ev.at(-1)).toEqual({ type: 'delete', path: 'old.js' });
+  });
+
+  it('gives the same result however the text is split', () => {
+    const whole = run([text]);
+    for (const size of [1, 2, 3, 7, 13]) {
+      const chunks = text.match(new RegExp(`[\\s\\S]{1,${size}}`, 'g')) ?? [];
+      const ev = run(chunks);
+      expect(ends(ev)).toEqual(ends(whole));
+      expect(ev.filter((e) => e.type === 'delete')).toEqual(whole.filter((e) => e.type === 'delete'));
+    }
+  });
+
+  it('never saves a file that was cut off', () => {
+    const ev = run(['<<<FILE a.js>>>\nlet x', ' = 1;']);
+    expect(ends(ev)).toHaveLength(0);
+  });
+
+  it('skips files with unsafe paths', () => {
+    const ev = run(['<<<FILE ../evil.sh>>>\nrm -rf\n<<<END>>>\n<<<FILE ok.txt>>>\nfine\n<<<END>>>\n']);
+    expect(ends(ev).map((e) => (e as { path: string }).path)).toEqual(['ok.txt']);
+  });
+});
+
+describe('upsertFile', () => {
+  it('adds, replaces and enforces limits', () => {
+    const files = [{ path: 'a', content: '1' }];
+    expect(upsertFile(files, 'a', '2')).toBeNull();
+    expect(files).toEqual([{ path: 'a', content: '2' }]);
+    expect(upsertFile(files, 'b', 'x'.repeat(200_001))).toMatch(/too big/);
+    for (let i = 0; i < MAX_FILES; i++) upsertFile(files, `f${i}`, 'x');
+    expect(files).toHaveLength(MAX_FILES);
+    expect(upsertFile(files, 'one-more', 'x')).toMatch(/files/);
+  });
+});
+
+describe('zipApp', () => {
+  it('puts every file in one folder', () => {
+    const out = unzipSync(zipApp('My Cool App!', [{ path: 'css/a.css', content: 'b{}' }]));
+    expect(slug('My Cool App!')).toBe('my-cool-app');
+    expect(strFromU8(out['my-cool-app/css/a.css']!)).toBe('b{}');
+  });
+});
+
+describe('back end in the zip', () => {
+  it('tells Jack to put the server in backend/ with a real database, and accepts those paths', () => {
+    expect(BUILD_SYSTEM).toContain('backend/');
+    expect(BUILD_SYSTEM).toMatch(/SQLite/);
+    expect(cleanPath('backend/server.js')).toBe('backend/server.js');
+    expect(cleanPath('backend/env.example')).toBe('backend/env.example');
+    const out = unzipSync(
+      zipApp('Todo', [
+        { path: 'index.html', content: '<p>x</p>' },
+        { path: 'backend/server.js', content: 'ok' },
+      ]),
+    );
+    expect(Object.keys(out).sort()).toEqual(['todo/backend/server.js', 'todo/index.html']);
+  });
+});

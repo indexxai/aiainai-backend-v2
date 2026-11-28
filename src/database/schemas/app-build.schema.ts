@@ -1,0 +1,42 @@
+import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
+import { Types, type HydratedDocument } from 'mongoose';
+import { baseSchemaOptions } from '../schema-options.js';
+
+/** idle: nothing running · building: Jack is writing files · ready · stopped part-way · failed */
+export const APP_STATUS = ['idle', 'building', 'ready', 'stopped', 'failed'] as const;
+
+export interface AppBuildFile {
+  path: string;
+  content: string;
+}
+
+/** One request to Jack and what it changed: the step-by-step history of an app. */
+export interface AppBuildStep {
+  request: string;
+  note: string;
+  changed: string[];
+  removed: string[];
+  at: Date;
+}
+
+/** A mini app Jack builds: its files, and the history of changes that made them. */
+@Schema({ ...baseSchemaOptions, collection: 'apps' })
+export class AppBuild {
+  @Prop({ type: Types.ObjectId, ref: 'Workspace', required: true }) workspaceId!: Types.ObjectId;
+  @Prop({ type: String, required: true }) createdBy!: string;
+  @Prop({ type: String, required: true, trim: true, maxlength: 120 }) name!: string;
+  @Prop({ type: [{ _id: false, path: String, content: String }], default: [] }) files!: AppBuildFile[];
+  @Prop({
+    type: [{ _id: false, request: String, note: String, changed: [String], removed: [String], at: Date }],
+    default: [],
+  })
+  steps!: AppBuildStep[];
+  @Prop({ type: String, enum: APP_STATUS, default: 'idle' }) status!: (typeof APP_STATUS)[number];
+  @Prop({ type: String, default: null }) error?: string | null;
+  @Prop({ type: Number, default: 0 }) credits!: number;
+  @Prop({ type: Date, default: null }) deletedAt?: Date | null;
+}
+
+export type AppBuildDocument = HydratedDocument<AppBuild>;
+export const AppBuildSchema = SchemaFactory.createForClass(AppBuild);
+AppBuildSchema.index({ workspaceId: 1, deletedAt: 1, updatedAt: -1 });
