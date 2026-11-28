@@ -1,0 +1,313 @@
+import { HttpStatus, Injectable, Logger } from '@nestjs/common';
+import { InjectModel } from '@nestjs/mongoose';
+import { Types, type Model } from 'mongoose';
+import { AppError } from '../common/api-error.js';
+import { liveRuns, runKey } from '../common/live-runs.js';
+import { scoped } from '../database/scoped.js';
+import { AppBuild } from '../database/schemas/app-build.schema.js';
+import type { Plan } from '../database/schemas/workspace.schema.js';
+import { GatewayService } from '../gateway/gateway.service.js';
+import type { SseEvent } from '../chats/sse.js';
+import type { AppDto, AppSummaryDto } from './apps.dto.js';
+import {
+  BUILD_SYSTEM,
+  BuildParser,
+  MAX_APPS,
+  buildPrompt,
+  cleanPath,
+  upsertFile,
+  zipApp,
+  type AppFile,
+} from './apps.logic.js';
+
+export interface AppActor {
+  userId: string;
+  workspaceId: Types.ObjectId;
+  plan: Plan;
+}
+
+type Lean = AppBuild & { _id: Types.ObjectId; createdAt: Date; updatedAt: Date };
+
+const notFound = () => new AppError('not_found', 'We can’t find that app.', HttpStatus.NOT_FOUND);
+/** A build that hasn't moved for this long is treated as dead (server restarted mid-build). */
+const STALE_MS = 5 * 60_000;
+
+@Injectable()
+export class AppsService {
+  private readonly logger = new Logger(AppsService.name);
+
+  constructor(
+    @InjectModel(AppBuild.name) private readonly apps: Model<AppBuild>,
+    private readonly gateway: GatewayService,
+  ) {}
+
+  private summary(a: Lean): AppSummaryDto {
+    return {
+      id: a._id.toHexString(),
+      name: a.name,
+      status: a.status,
+      fileCount: a.files.length,
+      credits: a.credits,
+      updatedAt: a.updatedAt.toISOString(),
+    };
+  }
+
+  private dto(a: Lean): AppDto {
+    return {
+      ...this.summary(a),
+      files: a.files.map((f) => ({ path: f.path, content: f.content })),
+      steps: a.steps.map((s) => ({
+        request: s.request,
+        note: s.note,
+        changed: s.changed,
+        removed: s.removed,
+        at: s.at.toISOString(),
+      })),
+      error: a.error ?? null,
+    };
+  }
+
+  private async find(actor: AppActor, id: string): Promise<Lean> {
+    if (!Types.ObjectId.isValid(id)) throw notFound();
+    const a = await this.apps
+      .findOne(scoped<AppBuild>(actor.workspaceId, { _id: new Types.ObjectId(id) }))
+      .lean<Lean>();
+    if (!a) throw notFound();
+    return a;
+  }
+
+  async list(actor: AppActor): Promise<AppSummaryDto[]> {
+    const rows = await this.apps
+      .find(scoped<AppBuild>(actor.workspaceId), { name: 1, status: 1, credits: 1, updatedAt: 1, files: 1 })
+      .sort({ updatedAt: -1 })
+      .limit(MAX_APPS)
+      .lean<Lean[]>();
+    return rows.map((a) => this.summary(a));
+  }
+
+  async create(actor: AppActor, name: string): Promise<AppDto> {
+    if ((await this.apps.countDocuments(scoped<AppBuild>(actor.workspaceId))) >= MAX_APPS)
+      throw new AppError(
+        'conflict',
+        `You can have ${MAX_APPS} apps in a space. Delete one to start another.`,
+        HttpStatus.CONFLICT,
+      );
+    const doc = await this.apps.create({
+      workspaceId: actor.workspaceId,
+      createdBy: actor.userId,
+      name: name.trim(),
+    });
+    return this.dto(doc.toObject() as unknown as Lean);
+  }
+
+  async detail(actor: AppActor, id: string): Promise<AppDto> {
+    return this.dto(await this.find(actor, id));
+  }
+
+  async remove(actor: AppActor, id: string): Promise<void> {
+    const a = await this.find(actor, id);
+    liveRuns.stop(runKey.app(id));
+    await this.apps.updateOne({ _id: a._id }, { $set: { deletedAt: new Date() } });
+  }
+
+  /** The person edits a file by hand (or adds one). Not allowed while Jack is writing. */
+  async saveFile(actor: AppActor, id: string, rawPath: string, content: string): Promise<AppDto> {
+    const a = await this.find(actor, id);
+    this.assertNotBuilding(a);
+    const path = cleanPath(rawPath);
+    if (!path)
+      throw new AppError(
+        'bad_request',
+        'Use a simple file name like app.js or css/style.css.',
+        HttpStatus.BAD_REQUEST,
+      );
+    const files: AppFile[] = a.files.map((f) => ({ ...f }));
+    const problem = upsertFile(files, path, content);
+    if (problem) throw new AppError('payload_too_large', problem, HttpStatus.PAYLOAD_TOO_LARGE);
+    await this.apps.updateOne({ _id: a._id }, { $set: { files } });
+    return this.detail(actor, id);
+  }
+
+  async removeFile(actor: AppActor, id: string, rawPath: string): Promise<AppDto> {
+    const a = await this.find(actor, id);
+    this.assertNotBuilding(a);
+    await this.apps.updateOne({ _id: a._id }, { $pull: { files: { path: rawPath } } });
+    return this.detail(actor, id);
+  }
+
+  async zip(actor: AppActor, id: string): Promise<{ name: string; data: Uint8Array }> {
+    const a = await this.find(actor, id);
+    if (!a.files.length)
+      throw new AppError(
+        'conflict',
+        'This app has no files yet. Ask Jack to build something first.',
+        HttpStatus.CONFLICT,
+      );
+    return { name: a.name, data: zipApp(a.name, a.files) };
+  }
+
+  async stop(actor: AppActor, id: string): Promise<{ stopped: boolean }> {
+    const a = await this.find(actor, id);
+    if (liveRuns.stop(runKey.app(id))) return { stopped: true };
+    if (a.status !== 'building') return { stopped: false };
+    await this.apps.updateOne({ _id: a._id, status: 'building' }, { $set: { status: 'stopped' } });
+    return { stopped: true };
+  }
+
+  private assertNotBuilding(a: Lean) {
+    if (a.status === 'building' && Date.now() - a.updatedAt.getTime() < STALE_MS)
+      throw new AppError(
+        'conflict',
+        'Jack is still building this app. Wait or stop it first.',
+        HttpStatus.CONFLICT,
+      );
+  }
+
+  /** Claims the app for a build (one at a time). */
+  async prepareBuild(actor: AppActor, id: string): Promise<Lean> {
+    const a = await this.find(actor, id);
+    this.assertNotBuilding(a);
+    const claimed = await this.apps
+      .findOneAndUpdate(
+        { _id: a._id, updatedAt: a.updatedAt },
+        { $set: { status: 'building', error: null } },
+        { returnDocument: 'after' },
+      )
+      .lean<Lean>();
+    if (!claimed)
+      throw new AppError(
+        'conflict',
+        'Jack is still building this app. Wait or stop it first.',
+        HttpStatus.CONFLICT,
+      );
+    return claimed;
+  }
+
+  /**
+   * Jack builds or changes the app. Each file is saved the moment it is complete, so a stop
+   * or a crash keeps everything finished so far, and the step list says which files changed.
+   */
+  async *build(
+    actor: AppActor,
+    app: Lean,
+    input: { request: string; model?: string },
+    signal: AbortSignal,
+    requestId?: string,
+  ): AsyncGenerator<SseEvent> {
+    const id = app._id;
+    const files: AppFile[] = app.files.map((f) => ({ ...f }));
+    const changed: string[] = [];
+    const removed: string[] = [];
+    const notes: string[] = [];
+    const parser = new BuildParser();
+    let finished = false;
+    let charged = 0;
+    let error: { code: string; message: string } | null = null;
+
+    const apply = async function* (
+      this: AppsService,
+      events: ReturnType<BuildParser['push']>,
+    ): AsyncGenerator<SseEvent> {
+      for (const e of events) {
+        if (e.type === 'note') {
+          notes.push(e.text);
+          yield { event: 'note', data: { text: e.text } };
+        } else if (e.type === 'file-start') {
+          yield { event: 'file-start', data: { path: e.path } };
+        } else if (e.type === 'file-delta') {
+          yield { event: 'file-delta', data: { path: e.path, text: e.text } };
+        } else if (e.type === 'file-end') {
+          const content = e.content.replace(/\n$/, '') + '\n';
+          const problem = upsertFile(files, e.path, content);
+          if (problem) {
+            yield { event: 'file-skipped', data: { path: e.path, reason: problem } };
+          } else {
+            if (!changed.includes(e.path)) changed.push(e.path);
+            await this.apps.updateOne({ _id: id }, { $set: { files } });
+            yield { event: 'file-end', data: { path: e.path, content } };
+          }
+        } else {
+          const i = files.findIndex((f) => f.path === e.path);
+          if (i >= 0) {
+            files.splice(i, 1);
+            removed.push(e.path);
+            await this.apps.updateOne({ _id: id }, { $set: { files } });
+            yield { event: 'file-removed', data: { path: e.path } };
+          }
+        }
+      }
+    }.bind(this);
+
+    try {
+      for await (const e of this.gateway.stream({
+        workspaceId: actor.workspaceId,
+        userId: actor.userId,
+        plan: actor.plan,
+        tool: 'apps',
+        model: input.model ?? 'auto',
+        system: BUILD_SYSTEM,
+        messages: [{ role: 'user', content: buildPrompt(files, input.request) }],
+        key: `app:${id.toHexString()}:${new Types.ObjectId().toHexString()}`,
+        ref: { kind: 'app', id: id.toHexString() },
+        requestId,
+        abortSignal: signal,
+        maxOutputTokens: 16_000,
+      })) {
+        if (e.type === 'start') {
+          yield {
+            event: 'model',
+            data: { model: e.model.key, modelName: e.model.name, auto: e.auto, credits: e.credits },
+          };
+        } else if (e.type === 'text') {
+          yield* apply(parser.push(e.delta));
+        } else {
+          charged = e.credits;
+          finished = e.outcome === 'ok';
+        }
+      }
+      yield* apply(parser.finish());
+    } catch (err) {
+      error =
+        err instanceof AppError
+          ? { code: err.code, message: err.message }
+          : {
+              code: 'service_unavailable',
+              message: 'Building stopped because the model didn’t answer. No credits were used.',
+            };
+      if (!(err instanceof AppError)) this.logger.error({ err, requestId }, 'App build failed');
+    }
+
+    const status = error
+      ? changed.length || removed.length
+        ? 'stopped'
+        : 'failed'
+      : finished
+        ? 'ready'
+        : 'stopped';
+    const step =
+      changed.length || removed.length
+        ? {
+            request: input.request,
+            note: notes.join('').trim().slice(0, 600),
+            changed,
+            removed,
+            at: new Date(),
+          }
+        : null;
+    const saved = await this.apps
+      .findOneAndUpdate(
+        { _id: id },
+        {
+          $set: { status, error: error?.message ?? null },
+          $inc: { credits: charged },
+          ...(step && { $push: { steps: step } }),
+        },
+        { returnDocument: 'after' },
+      )
+      .lean<Lean>();
+    if (!saved) return;
+    yield error
+      ? { event: 'error', data: { ...error, app: this.dto(saved) } }
+      : { event: 'done', data: { app: this.dto(saved) } };
+  }
+}

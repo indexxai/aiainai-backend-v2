@@ -81,6 +81,9 @@ import { FilesController } from '../files/files.controller.js';
 import { FilesService } from '../files/files.service.js';
 import { ProjectsController } from '../projects/projects.controller.js';
 import { ProjectsService } from '../projects/projects.service.js';
+import { AppBuildSchema } from '../database/schemas/app-build.schema.js';
+import { AppsController } from '../apps/apps.controller.js';
+import { AppsService } from '../apps/apps.service.js';
 import { ProjectSchema } from '../database/schemas/project.schema.js';
 import { ProjectContextService } from '../projects/project-context.service.js';
 import { MemoryModel } from './memory-model.js';
@@ -124,6 +127,7 @@ export async function createMemoryApp(opts: MemoryAppOptions = {}): Promise<INes
     BrowserTask: new MemoryModel('BrowserTask', BrowserTaskSchema),
     Upload: new MemoryModel('Upload', UploadSchema),
     Project: new MemoryModel('Project', ProjectSchema),
+    AppBuild: new MemoryModel('AppBuild', AppBuildSchema),
     AiModel: new MemoryModel('AiModel', AiModelSchema),
     CreditEntry: new MemoryModel('CreditEntry', CreditEntrySchema),
     DocumentRecord: new MemoryModel('DocumentRecord', DocumentRecordSchema),
@@ -219,6 +223,7 @@ export async function createMemoryApp(opts: MemoryAppOptions = {}): Promise<INes
       VoiceController,
       FilesController,
       ProjectsController,
+      AppsController,
     ],
     providers: [
       ...Object.entries(store).map(([name, model]) => ({ provide: getModelToken(name), useValue: model })),
@@ -252,6 +257,7 @@ export async function createMemoryApp(opts: MemoryAppOptions = {}): Promise<INes
       VoiceService,
       FilesService,
       ProjectsService,
+      AppsService,
       ProjectContextService,
       { provide: BROWSER_DRIVER, useValue: new SampleDriver(opts.browserStepMs ?? 1200) },
       { provide: getConnectionToken(), useValue: {} },
