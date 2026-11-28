@@ -1,6 +1,7 @@
 import { unzipSync, strFromU8 } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import {
+  BUILD_SYSTEM,
   BuildParser,
   cleanPath,
   slug,
@@ -77,5 +78,21 @@ describe('zipApp', () => {
     const out = unzipSync(zipApp('My Cool App!', [{ path: 'css/a.css', content: 'b{}' }]));
     expect(slug('My Cool App!')).toBe('my-cool-app');
     expect(strFromU8(out['my-cool-app/css/a.css']!)).toBe('b{}');
+  });
+});
+
+describe('back end in the zip', () => {
+  it('tells Jack to put the server in backend/ with a real database, and accepts those paths', () => {
+    expect(BUILD_SYSTEM).toContain('backend/');
+    expect(BUILD_SYSTEM).toMatch(/SQLite/);
+    expect(cleanPath('backend/server.js')).toBe('backend/server.js');
+    expect(cleanPath('backend/env.example')).toBe('backend/env.example');
+    const out = unzipSync(
+      zipApp('Todo', [
+        { path: 'index.html', content: '<p>x</p>' },
+        { path: 'backend/server.js', content: 'ok' },
+      ]),
+    );
+    expect(Object.keys(out).sort()).toEqual(['todo/backend/server.js', 'todo/index.html']);
   });
 });

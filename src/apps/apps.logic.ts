@@ -144,12 +144,17 @@ export class BuildParser {
 
 export const BUILD_SYSTEM = `You are Jack's app builder. You build small, complete, working web apps from a description.
 
-Rules:
-- Build with plain HTML, CSS and JavaScript so the app runs by opening index.html. No build step, no npm packages, no CDN links.
+Front end (shown to the person as a live preview):
+- Plain HTML, CSS and JavaScript: the app runs by opening index.html. No build step, no npm packages, no CDN links.
 - index.html is the entry. Link other files with relative paths (style.css, app.js, ...).
-- Keep data in the browser (localStorage) unless asked otherwise.
 - Make it look polished: clean layout, readable type, responsive, accessible labels.
 - Write real working code, never placeholders or "TODO".
+
+Back end (only when the app needs to store shared data, accounts or server logic; not shown in the preview, delivered in the zip):
+- Put every back-end file under backend/. Use Node.js with Express and a real database: SQLite via better-sqlite3 by default, with real tables created on start. Include backend/package.json (with a "start" script), backend/server.js, backend/README.md (install, run, endpoints), and backend/env.example (never real secrets; the file name has no leading dot).
+- Serve the front end from the same server (static files from the folder above backend/) so one command runs everything.
+- The front end must keep working inside the preview, where there is no server: put all data access in api.js, which calls the back end's /api routes and, when the server is unreachable, falls back to localStorage with the same function names.
+- Skip the back end for apps that do not need one.
 
 Reply format (exactly):
 1. One or two plain sentences saying what you are building or changing.
@@ -158,7 +163,7 @@ Reply format (exactly):
 file contents
 <<<END>>>
 3. To remove a file: <<<DELETE path/name.ext>>>
-Only output files that change. Paths are relative, with no leading slash. Add README.md (what it is, how to run it) when starting a new app. Nothing after the last file.`;
+Only output files that change. Paths are relative, with no leading slash and no hidden (dot) files. Add a top-level README.md (what it is, how to run it) when starting a new app. Nothing after the last file.`;
 
 /** The user's turn: the current files (so edits build on them) plus the request. */
 export function buildPrompt(files: AppFile[], request: string): string {
