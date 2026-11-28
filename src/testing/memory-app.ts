@@ -135,7 +135,17 @@ export async function createMemoryApp(opts: MemoryAppOptions = {}): Promise<INes
     ImageGeneration: new MemoryModel('ImageGeneration', ImageGenerationSchema),
     Payment: new MemoryModel('Payment', PaymentSchema),
   };
-  await store.AiModel.create(MODEL_SEED.map((m) => ({ ...m, providerModelId: '', status: 'hidden' })));
+  // With OPENAI_API_KEY in the environment the local server answers with real OpenAI models
+  // instead of the stand-in (everything else stays on the stand-in).
+  const openaiModels: Record<string, string> = { gpt: 'gpt-4o', 'gpt-mini': 'gpt-4o-mini' };
+  const realKey = !!process.env.OPENAI_API_KEY;
+  await store.AiModel.create(
+    MODEL_SEED.map((m) =>
+      realKey && openaiModels[m.key]
+        ? { ...m, providerModelId: openaiModels[m.key], status: 'live' }
+        : { ...m, providerModelId: '', status: 'hidden' },
+    ),
+  );
   const credits = new FakeCredits(0, store.CreditEntry);
 
   // The real WorkspacesService (spaces, Business set-up) on in-memory storage; only creating the
@@ -196,7 +206,8 @@ export async function createMemoryApp(opts: MemoryAppOptions = {}): Promise<INes
         load: [
           () => ({
             NODE_ENV: 'development',
-            AI_DEMO: true,
+            AI_DEMO: !process.env.OPENAI_API_KEY,
+            OPENAI_API_KEY: process.env.OPENAI_API_KEY,
             STORAGE_DRIVER: 'memory',
             APP_URL: opts.appUrl ?? 'http://localhost:3000',
           }),
