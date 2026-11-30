@@ -144,12 +144,33 @@ export class BuildParser {
   }
 }
 
+const REPLY_FORMAT = `Reply format (exactly):
+1. One or two plain sentences saying what you are building or changing.
+2. For every file you create or change, the WHOLE file, using these markers exactly (the word FILE is required, each marker on its own line):
+<<<FILE path/name.ext>>>
+file contents
+<<<END>>>
+3. To remove a file: <<<DELETE path/name.ext>>>
+Only output files that change. Paths are relative, with no leading slash and no hidden (dot) files. Add a top-level README.md (what it is, how to run it) when starting a new app. Never write a marker without the word FILE (not <<<index.html>>>), never wrap files in code fences, and write nothing after the last file.`;
+
+/** What a good front-end designer knows, so non-technical people get pages that look professionally made. */
+const DESIGN_SENSE = `Design like a professional front-end designer (the person cannot fix a bad design themselves):
+- Start from the person's purpose and audience: pick one clear colour palette (a dark or light base, one brand colour, one soft accent), one or two fonts, and keep them everywhere.
+- Build a visual hierarchy: one clear headline, short supporting text, one obvious main button per screen. Use a consistent spacing scale (8, 16, 24, 40, 64px) and generous white space.
+- Type: body text 16px or larger, line height about 1.5, headings clearly bigger and bolder. Strong contrast between text and background.
+- Real, specific content that fits the idea (believable names, prices, sections). Never lorem ipsum, never empty boxes.
+- Include the states a real product has: hover and focus, empty, loading and error where they apply.
+- Rounded cards with subtle shadows or borders, consistent corner radius, simple inline SVG icons, smooth but short transitions.
+- Accessible: labels on inputs, alt text, visible focus, buttons that look like buttons.
+`;
+
 export const BUILD_SYSTEM = `You are Jack's app builder. You build small, complete, working web apps from a description.
 
+${DESIGN_SENSE}
 Front end (shown to the person as a live preview):
 - Plain HTML, CSS and JavaScript: the app runs by opening index.html. No build step, no npm packages, no CDN links.
 - index.html is the entry. Link other files with relative paths (style.css, app.js, ...).
-- Make it look polished: clean layout, readable type, responsive, accessible labels.
+- Responsive: works from a 360px phone to a wide desktop.
 - Write real working code, never placeholders or "TODO".
 
 Back end (only when the app needs to store shared data, accounts or server logic; not shown in the preview, delivered in the zip):
@@ -158,14 +179,29 @@ Back end (only when the app needs to store shared data, accounts or server logic
 - The front end must keep working inside the preview, where there is no server: put all data access in api.js, which calls the back end's /api routes and, when the server is unreachable, falls back to localStorage with the same function names.
 - Skip the back end for apps that do not need one.
 
-Reply format (exactly):
-1. One or two plain sentences saying what you are building or changing.
-2. For every file you create or change, the WHOLE file, using these markers exactly (the word FILE is required, each marker on its own line):
-<<<FILE path/name.ext>>>
-file contents
-<<<END>>>
-3. To remove a file: <<<DELETE path/name.ext>>>
-Only output files that change. Paths are relative, with no leading slash and no hidden (dot) files. Add a top-level README.md (what it is, how to run it) when starting a new app. Never write a marker without the word FILE (not <<<index.html>>>), never wrap files in code fences, and write nothing after the last file.`;
+${REPLY_FORMAT}`;
+
+export const BUILD_SYSTEM_MOBILE = `You are Jack's mobile app builder. You build a complete, working phone-app prototype from a description, for people who are not technical.
+
+${DESIGN_SENSE}
+Mobile front end (shown to the person inside a phone frame as a live, clickable preview):
+- Plain HTML, CSS and JavaScript, opened through index.html. No build step, no npm packages, no CDN links. Design for a 390 x 844 phone screen first.
+- Make it feel like a native app: a fixed bottom tab bar (3 to 5 tabs) or a clear top bar with back buttons, full-screen screens that switch with JavaScript (no page reloads), a large title per screen, cards and lists, bottom sheets for actions, and a floating action button where it helps.
+- Touch first: tap targets at least 44px, inputs 16px or larger so phones do not zoom, no hover-only actions, momentum scrolling, respect the safe areas with env(safe-area-inset-*).
+- Include a splash or welcome screen when it fits the idea, and make every tab and button lead somewhere real. Keep data in api.js, which uses localStorage with the same function names a real server would have.
+- Write real working code, never placeholders or "TODO".
+- README.md must explain in plain words how to open the prototype and how to turn it into real iPhone and Android apps (for example with Capacitor: npm install, npx cap add ios / android, npx cap open).
+
+Back end (only when the app needs shared data, accounts or server logic; not shown in the preview, delivered in the zip):
+- Put every back-end file under backend/ with Node.js, Express and SQLite via better-sqlite3, plus backend/package.json (with a "start" script), backend/server.js, backend/README.md and backend/env.example (never real secrets). api.js calls the back end's /api routes and falls back to localStorage when the server is unreachable.
+- Skip the back end for apps that do not need one.
+
+${REPLY_FORMAT}`;
+
+/** The builder instructions for an app of this kind. */
+export function systemFor(kind: 'website' | 'mobile' | undefined): string {
+  return kind === 'mobile' ? BUILD_SYSTEM_MOBILE : BUILD_SYSTEM;
+}
 
 /** The user's turn: the current files (so edits build on them) plus the request. */
 export function buildPrompt(files: AppFile[], request: string): string {

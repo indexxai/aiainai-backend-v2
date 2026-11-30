@@ -8259,6 +8259,13 @@
           "name": {
             "type": "string"
           },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "website",
+              "mobile"
+            ]
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -8282,6 +8289,7 @@
         "required": [
           "id",
           "name",
+          "kind",
           "status",
           "fileCount",
           "credits",
@@ -8294,6 +8302,14 @@
           "name": {
             "type": "string",
             "maxLength": 120
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "website",
+              "mobile"
+            ],
+            "default": "website"
           }
         },
         "required": [
@@ -8359,6 +8375,13 @@
           "name": {
             "type": "string"
           },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "website",
+              "mobile"
+            ]
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -8398,6 +8421,7 @@
         "required": [
           "id",
           "name",
+          "kind",
           "status",
           "fileCount",
           "credits",

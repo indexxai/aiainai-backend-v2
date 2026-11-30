@@ -4,13 +4,13 @@ import { Types, type Model } from 'mongoose';
 import { AppError } from '../common/api-error.js';
 import { liveRuns, runKey } from '../common/live-runs.js';
 import { scoped } from '../database/scoped.js';
-import { AppBuild } from '../database/schemas/app-build.schema.js';
+import { AppBuild, type AppKind } from '../database/schemas/app-build.schema.js';
 import type { Plan } from '../database/schemas/workspace.schema.js';
 import { GatewayService } from '../gateway/gateway.service.js';
 import type { SseEvent } from '../chats/sse.js';
 import type { AppDto, AppSummaryDto } from './apps.dto.js';
 import {
-  BUILD_SYSTEM,
+  systemFor,
   BuildParser,
   MAX_APPS,
   buildPrompt,
@@ -45,6 +45,7 @@ export class AppsService {
     return {
       id: a._id.toHexString(),
       name: a.name,
+      kind: a.kind ?? 'website',
       status: a.status,
       fileCount: a.files.length,
       credits: a.credits,
@@ -78,14 +79,21 @@ export class AppsService {
 
   async list(actor: AppActor): Promise<AppSummaryDto[]> {
     const rows = await this.apps
-      .find(scoped<AppBuild>(actor.workspaceId), { name: 1, status: 1, credits: 1, updatedAt: 1, files: 1 })
+      .find(scoped<AppBuild>(actor.workspaceId), {
+        name: 1,
+        kind: 1,
+        status: 1,
+        credits: 1,
+        updatedAt: 1,
+        files: 1,
+      })
       .sort({ updatedAt: -1 })
       .limit(MAX_APPS)
       .lean<Lean[]>();
     return rows.map((a) => this.summary(a));
   }
 
-  async create(actor: AppActor, name: string): Promise<AppDto> {
+  async create(actor: AppActor, name: string, kind: AppKind = 'website'): Promise<AppDto> {
     if ((await this.apps.countDocuments(scoped<AppBuild>(actor.workspaceId))) >= MAX_APPS)
       throw new AppError(
         'conflict',
@@ -96,6 +104,7 @@ export class AppsService {
       workspaceId: actor.workspaceId,
       createdBy: actor.userId,
       name: name.trim(),
+      kind,
     });
     return this.dto(doc.toObject() as unknown as Lean);
   }
@@ -245,7 +254,7 @@ export class AppsService {
         plan: actor.plan,
         tool: 'apps',
         model: input.model ?? 'auto',
-        system: BUILD_SYSTEM,
+        system: systemFor(app.kind),
         messages: [{ role: 'user', content: buildPrompt(files, input.request) }],
         key: `app:${id.toHexString()}:${new Types.ObjectId().toHexString()}`,
         ref: { kind: 'app', id: id.toHexString() },

@@ -75,6 +75,8 @@ describe('apps over HTTP', () => {
     const created = await send(a, 'post', '/apps', { name: 'Counter' }).expect(200);
     const id = created.body.id as string;
     await send(a, 'post', '/apps', { name: '  ' }).expect(422);
+    expect(created.body.kind).toBe('website');
+    await send(a, 'post', '/apps', { name: 'Bad', kind: 'desktop' }).expect(422);
 
     answer =
       'A counter.\n<<<FILE index.html>>>\n<button id=b>0</button>\n<script src=app.js></script>\n<<<END>>>\n<<<FILE app.js>>>\nlet n=0;\n<<<END>>>\n';
@@ -131,5 +133,17 @@ describe('apps over HTTP', () => {
     expect((await get(b, '/apps').expect(200)).body).toEqual([]);
     await send(a, 'delete', `/apps/${id}`).expect(204);
     await get(a, `/apps/${id}`).expect(404);
+  });
+
+  it('are created with their own kind, listed with it, and built with the mobile prompt', async () => {
+    const phone = await send(a, 'post', '/apps', { name: 'Habit app', kind: 'mobile' }).expect(200);
+    expect(phone.body.kind).toBe('mobile');
+    const id = phone.body.id as string;
+    answer = 'A phone app.\n<<<FILE index.html>>>\n<p>hi</p>\n<<<END>>>\n';
+    await build(a, id, 'a habit tracker').expect(200);
+    expect(seen.at(-1)!.system).toContain('390 x 844');
+    const list = await get(a, '/apps').expect(200);
+    const kinds = Object.fromEntries(list.body.map((x: { id: string; kind: string }) => [x.id, x.kind]));
+    expect(kinds[id]).toBe('mobile');
   });
 });
