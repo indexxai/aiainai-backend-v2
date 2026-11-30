@@ -16,6 +16,7 @@ export class AppStepDto {
 export class AppSummaryDto {
   @ApiProperty() id!: string;
   @ApiProperty() name!: string;
+  @ApiProperty({ enum: ['website', 'mobile'] }) kind!: string;
   @ApiProperty({ enum: ['idle', 'building', 'ready', 'stopped', 'failed'] }) status!: string;
   @ApiProperty() fileCount!: number;
   @ApiProperty() credits!: number;
@@ -30,6 +31,7 @@ export class AppDto extends AppSummaryDto {
 
 export class CreateAppDto {
   @ApiProperty({ maxLength: 120 }) name!: string;
+  @ApiPropertyOptional({ enum: ['website', 'mobile'], default: 'website' }) kind?: string;
 }
 
 export class BuildAppDto {

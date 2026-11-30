@@ -5,6 +5,10 @@ import { baseSchemaOptions } from '../schema-options.js';
 /** idle: nothing running · building: Jack is writing files · ready · stopped part-way · failed */
 export const APP_STATUS = ['idle', 'building', 'ready', 'stopped', 'failed'] as const;
 
+/** website: a site or web app · mobile: a phone-app prototype (phone-sized, touch-first) */
+export const APP_KINDS = ['website', 'mobile'] as const;
+export type AppKind = (typeof APP_KINDS)[number];
+
 export interface AppBuildFile {
   path: string;
   content: string;
@@ -25,6 +29,7 @@ export class AppBuild {
   @Prop({ type: Types.ObjectId, ref: 'Workspace', required: true }) workspaceId!: Types.ObjectId;
   @Prop({ type: String, required: true }) createdBy!: string;
   @Prop({ type: String, required: true, trim: true, maxlength: 120 }) name!: string;
+  @Prop({ type: String, enum: APP_KINDS, default: 'website' }) kind!: AppKind;
   @Prop({ type: [{ _id: false, path: String, content: String }], default: [] }) files!: AppBuildFile[];
   @Prop({
     type: [{ _id: false, request: String, note: String, changed: [String], removed: [String], at: Date }],

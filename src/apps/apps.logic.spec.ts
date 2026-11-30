@@ -2,9 +2,11 @@ import { unzipSync, strFromU8 } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import {
   BUILD_SYSTEM,
+  BUILD_SYSTEM_MOBILE,
   BuildParser,
   cleanPath,
   slug,
+  systemFor,
   upsertFile,
   zipApp,
   MAX_FILES,
@@ -108,5 +110,20 @@ describe('back end in the zip', () => {
       ]),
     );
     expect(Object.keys(out).sort()).toEqual(['todo/backend/server.js', 'todo/index.html']);
+  });
+});
+
+describe('website and mobile builders', () => {
+  it('picks the prompt by kind; both teach front-end design and the same reply format', () => {
+    expect(systemFor('website')).toBe(BUILD_SYSTEM);
+    expect(systemFor(undefined)).toBe(BUILD_SYSTEM);
+    expect(systemFor('mobile')).toBe(BUILD_SYSTEM_MOBILE);
+    for (const prompt of [BUILD_SYSTEM, BUILD_SYSTEM_MOBILE]) {
+      expect(prompt).toContain('visual hierarchy');
+      expect(prompt).toContain('<<<FILE path/name.ext>>>');
+    }
+    expect(BUILD_SYSTEM_MOBILE).toContain('390 x 844');
+    expect(BUILD_SYSTEM_MOBILE).toContain('Capacitor');
+    expect(BUILD_SYSTEM).not.toContain('390 x 844');
   });
 });

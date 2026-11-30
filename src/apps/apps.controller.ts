@@ -29,7 +29,7 @@ import {
 import { AppsService, type AppActor } from './apps.service.js';
 
 const name = z.string().trim().min(1, 'Give the app a name').max(120);
-const createInput = z.object({ name }).strict();
+const createInput = z.object({ name, kind: z.enum(['website', 'mobile']).default('website') }).strict();
 const buildInput = z
   .object({
     request: z.string().trim().min(1, 'Say what to build').max(4000),
@@ -67,7 +67,8 @@ export class AppsController {
   @ApiBody({ type: CreateAppDto })
   @ApiOkResponse({ type: AppDto })
   async create(@CurrentUser() user: SessionUser, @Body() body: unknown): Promise<AppDto> {
-    return this.apps.create(await this.actor(user), parseInput(createInput, body ?? {}).name);
+    const input = parseInput(createInput, body ?? {});
+    return this.apps.create(await this.actor(user), input.name, input.kind);
   }
 
   @Get(':id')
