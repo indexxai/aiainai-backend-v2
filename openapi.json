@@ -4172,6 +4172,107 @@
         ]
       }
     },
+    "/api/apps/{id}/publish": {
+      "post": {
+        "description": "The first time this picks the address (from your name and the app’s name, or the `slug` you send) and keeps it for good. Calling it again puts the latest version online at the same address.",
+        "operationId": "AppsController_publish",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishAppDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Put the app online at /<your-handle>/<project>",
+        "tags": [
+          "apps"
+        ]
+      },
+      "delete": {
+        "operationId": "AppsController_unpublish",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Take the app offline (the address stays yours)",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
     "/api/apps/{id}/stop": {
       "post": {
         "operationId": "AppsController_stop",
@@ -8373,6 +8474,49 @@
           "paidUntil"
         ]
       },
+      "LiveDto": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "example": "/ayesha-khan/sunrise-bakery",
+            "description": "Add the website’s address in front"
+          },
+          "handle": {
+            "type": "string",
+            "example": "ayesha-khan"
+          },
+          "slug": {
+            "type": "string",
+            "example": "sunrise-bakery"
+          },
+          "online": {
+            "type": "boolean",
+            "description": "False while it is taken offline; the address is kept for later"
+          },
+          "version": {
+            "type": "number",
+            "description": "How many times it has been put online (1 the first time)"
+          },
+          "publishedAt": {
+            "type": "string",
+            "nullable": true
+          },
+          "behind": {
+            "type": "boolean",
+            "description": "True when the app has changes that visitors can’t see yet"
+          }
+        },
+        "required": [
+          "path",
+          "handle",
+          "slug",
+          "online",
+          "version",
+          "publishedAt",
+          "behind"
+        ]
+      },
       "AppSummaryDto": {
         "type": "object",
         "properties": {
@@ -8407,6 +8551,15 @@
           },
           "updatedAt": {
             "type": "string"
+          },
+          "live": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LiveDto"
+              }
+            ]
           }
         },
         "required": [
@@ -8416,7 +8569,8 @@
           "status",
           "fileCount",
           "credits",
-          "updatedAt"
+          "updatedAt",
+          "live"
         ]
       },
       "CreateAppDto": {
@@ -8639,6 +8793,15 @@
           "updatedAt": {
             "type": "string"
           },
+          "live": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LiveDto"
+              }
+            ]
+          },
           "files": {
             "type": "array",
             "items": {
@@ -8673,6 +8836,7 @@
           "fileCount",
           "credits",
           "updatedAt",
+          "live",
           "files",
           "steps",
           "error",
@@ -8748,6 +8912,16 @@
         "required": [
           "request"
         ]
+      },
+      "PublishAppDto": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string",
+            "example": "sunrise-bakery",
+            "description": "The project part of the address (first time only). Letters, numbers and hyphens."
+          }
+        }
       },
       "StopAppResultDto": {
         "type": "object",

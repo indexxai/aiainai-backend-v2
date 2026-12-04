@@ -27,6 +27,7 @@ import {
   CreateAppDto,
   PlanAppDto,
   PlanResultDto,
+  PublishAppDto,
   SaveAppFileDto,
   StopAppResultDto,
 } from './apps.dto.js';
@@ -47,6 +48,7 @@ const planInput = z
   })
   .strict();
 const fileInput = z.object({ path: z.string().max(120), content: z.string().max(200_000) }).strict();
+const publishInput = z.object({ slug: z.string().trim().toLowerCase().max(40).optional() }).strict();
 const pathQuery = z.object({ path: z.string().min(1).max(120) });
 
 /** Mini apps Jack builds: files, step-by-step changes, and a zip of the whole project. */
@@ -206,6 +208,33 @@ export class AppsController {
     await sendSse(req, res, runKey.app(id), (signal) =>
       this.apps.build(actor, app, input, signal, requestId),
     );
+  }
+
+  @Post(':id/publish')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Put the app online at /<your-handle>/<project>',
+    description:
+      'The first time this picks the address (from your name and the app’s name, or the `slug` you send) and ' +
+      'keeps it for good. Calling it again puts the latest version online at the same address.',
+  })
+  @ApiBody({ type: PublishAppDto, required: false })
+  @ApiOkResponse({ type: AppDto })
+  @ApiConflictResponse({ type: ApiErrorResponse })
+  async publish(
+    @CurrentUser() user: SessionUser,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ): Promise<AppDto> {
+    const input = parseInput(publishInput, body ?? {});
+    return this.apps.publish(await this.actor(user), user, id, input.slug);
+  }
+
+  @Delete(':id/publish')
+  @ApiOperation({ summary: 'Take the app offline (the address stays yours)' })
+  @ApiOkResponse({ type: AppDto })
+  async unpublish(@CurrentUser() user: SessionUser, @Param('id') id: string): Promise<AppDto> {
+    return this.apps.unpublish(await this.actor(user), id);
   }
 
   @Post(':id/stop')

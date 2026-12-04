@@ -84,6 +84,7 @@ import { ProjectsService } from '../projects/projects.service.js';
 import { AppBuildSchema } from '../database/schemas/app-build.schema.js';
 import { AppsController } from '../apps/apps.controller.js';
 import { AppsService } from '../apps/apps.service.js';
+import { SitesController } from '../apps/sites.controller.js';
 import { ProjectSchema } from '../database/schemas/project.schema.js';
 import { ProjectContextService } from '../projects/project-context.service.js';
 import { MemoryModel } from './memory-model.js';
@@ -235,6 +236,7 @@ export async function createMemoryApp(opts: MemoryAppOptions = {}): Promise<INes
       FilesController,
       ProjectsController,
       AppsController,
+      SitesController,
     ],
     providers: [
       ...Object.entries(store).map(([name, model]) => ({ provide: getModelToken(name), useValue: model })),

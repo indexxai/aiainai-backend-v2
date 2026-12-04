@@ -51,6 +51,27 @@ export class AppStepDto {
   @ApiProperty() at!: string;
 }
 
+/** An app that is online. */
+export class LiveDto {
+  @ApiProperty({ example: '/ayesha-khan/sunrise-bakery', description: 'Add the website’s address in front' })
+  path!: string;
+  @ApiProperty({ example: 'ayesha-khan' }) handle!: string;
+  @ApiProperty({ example: 'sunrise-bakery' }) slug!: string;
+  @ApiProperty({ description: 'False while it is taken offline; the address is kept for later' })
+  online!: boolean;
+  @ApiProperty({ description: 'How many times it has been put online (1 the first time)' }) version!: number;
+  @ApiProperty({ type: String, nullable: true }) publishedAt!: string | null;
+  @ApiProperty({ description: 'True when the app has changes that visitors can’t see yet' }) behind!: boolean;
+}
+
+export class PublishAppDto {
+  @ApiPropertyOptional({
+    example: 'sunrise-bakery',
+    description: 'The project part of the address (first time only). Letters, numbers and hyphens.',
+  })
+  slug?: string;
+}
+
 export class AppSummaryDto {
   @ApiProperty() id!: string;
   @ApiProperty() name!: string;
@@ -59,6 +80,7 @@ export class AppSummaryDto {
   @ApiProperty() fileCount!: number;
   @ApiProperty() credits!: number;
   @ApiProperty() updatedAt!: string;
+  @ApiProperty({ type: LiveDto, nullable: true }) live!: LiveDto | null;
 }
 
 export class AppDto extends AppSummaryDto {

@@ -207,4 +207,107 @@ describe('apps over HTTP', () => {
     await send(b, 'post', `/apps/${id}/plan`, { request: 'hack' }).expect(404);
     await send(b, 'put', `/apps/${id}/brief`, planAnswer).expect(404);
   });
+  it('puts an app online at a unique address, keeps it, updates it, and takes it offline', async () => {
+    const id = (await send(a, 'post', '/apps', { name: 'Sunrise Bakery' }).expect(200)).body.id as string;
+    await send(a, 'post', `/apps/${id}/publish`).expect(409); // nothing built yet
+    answer =
+      'A page.\n<<<FILE index.html>>>\n<head><link rel=stylesheet href=style.css></head><a href="#top">top</a><a href="about.html">about</a>\n<<<END>>>\n' +
+      '<<<FILE about.html>>>\n<p>About us</p>\n<<<END>>>\n<<<FILE style.css>>>\nbody{color:red}\n<<<END>>>\n';
+    await build(a, id, 'a bakery').expect(200);
+
+    const first = await send(a, 'post', `/apps/${id}/publish`).expect(200);
+    const live = first.body.live as {
+      path: string;
+      handle: string;
+      slug: string;
+      online: boolean;
+      version: number;
+      behind: boolean;
+    };
+    expect(live.slug).toBe('sunrise-bakery');
+    expect(live.path).toBe(`/${live.handle}/sunrise-bakery`);
+    expect(live).toMatchObject({ online: true, version: 1, behind: false });
+
+    // visitors need no sign-in
+    const home = await api().get(`/api/sites${live.path}`).expect(200);
+    expect(home.headers['content-type']).toContain('text/html');
+    expect(home.headers['content-security-policy']).toMatch(/^sandbox /);
+    expect(home.headers['content-security-policy']).not.toContain('allow-same-origin');
+    expect(home.text).toContain(`<base href="/${live.handle}/sunrise-bakery/"`);
+    const css = await api().get(`/api/sites${live.path}/style.css`).expect(200);
+    expect(css.headers['content-type']).toContain('text/css');
+    expect(css.text).toContain('color:red');
+    expect((await api().get(`/api/sites${live.path}/about`).expect(200)).text).toContain('About us');
+    expect((await api().get(`/api/sites${live.path.toUpperCase()}`).expect(200)).text).toContain('base href');
+    const missing = await api().get(`/api/sites${live.path}/nope.html`).expect(404);
+    expect(missing.text).toContain('Page not found');
+    await api().get(`/api/sites/${live.handle}/other-site`).expect(404);
+
+    // edits are not live until updated
+    await send(a, 'put', `/apps/${id}/files`, { path: 'about.html', content: '<p>New about</p>' }).expect(
+      200,
+    );
+    expect((await get(a, `/apps/${id}`).expect(200)).body.live).toMatchObject({ behind: true, version: 1 });
+    expect((await api().get(`/api/sites${live.path}/about.html`).expect(200)).text).toContain('About us');
+    const again = await send(a, 'post', `/apps/${id}/publish`).expect(200);
+    expect(again.body.live).toMatchObject({ path: live.path, version: 2, behind: false });
+    expect((await api().get(`/api/sites${live.path}/about.html`).expect(200)).text).toContain('New about');
+    const listed = (await get(a, '/apps').expect(200)).body.find((x: { id: string }) => x.id === id);
+    expect(listed.live.path).toBe(live.path);
+
+    // someone else can't touch it, and gets their own handle and address
+    await send(b, 'post', `/apps/${id}/publish`).expect(404);
+    await send(b, 'delete', `/apps/${id}/publish`).expect(404);
+
+    // offline: the address is kept
+    const off = await send(a, 'delete', `/apps/${id}/publish`).expect(200);
+    expect(off.body.live).toMatchObject({ path: live.path, online: false });
+    const gone = await api().get(`/api/sites${live.path}`).expect(404);
+    expect(gone.text).toContain('isn’t online');
+    const back = await send(a, 'post', `/apps/${id}/publish`).expect(200);
+    expect(back.body.live).toMatchObject({ path: live.path, online: true });
+    await api().get(`/api/sites${live.path}`).expect(200);
+
+    // deleting the app frees the address
+    await send(a, 'delete', `/apps/${id}`).expect(204);
+    await api().get(`/api/sites${live.path}`).expect(404);
+  });
+
+  it('gives every app its own address, lets you choose one, and rejects bad or taken ones', async () => {
+    const make = async (name: string) => {
+      const id = (await send(b, 'post', '/apps', { name }).expect(200)).body.id as string;
+      answer = 'x\n<<<FILE index.html>>>\n<p>hi</p>\n<<<END>>>\n';
+      await build(b, id, 'x').expect(200);
+      return id;
+    };
+    const one = await make('My Shop');
+    const two = await make('My Shop');
+    const p1 = (await send(b, 'post', `/apps/${one}/publish`).expect(200)).body.live.path as string;
+    const p2 = (await send(b, 'post', `/apps/${two}/publish`).expect(200)).body.live.path as string;
+    expect(p1.endsWith('/my-shop')).toBe(true);
+    expect(p2.endsWith('/my-shop-2')).toBe(true);
+    expect(p1.split('/')[1]).toBe(p2.split('/')[1]);
+
+    const three = await make('Third');
+    await send(b, 'post', `/apps/${three}/publish`, { slug: 'My Shop!' }).expect(400);
+    await send(b, 'post', `/apps/${three}/publish`, { slug: 'my-shop' }).expect(409);
+    const ok = await send(b, 'post', `/apps/${three}/publish`, { slug: 'Cakes-4-U' }).expect(200);
+    expect(ok.body.live.slug).toBe('cakes-4-u');
+
+    // a different person can use the same project name under their own handle
+    const x = (await send(a, 'post', '/apps', { name: 'My Shop' }).expect(200)).body.id as string;
+    answer = 'x\n<<<FILE index.html>>>\n<p>mine</p>\n<<<END>>>\n';
+    await build(a, x, 'x').expect(200);
+    const px = (await send(a, 'post', `/apps/${x}/publish`).expect(200)).body.live.path as string;
+    expect(px.endsWith('/my-shop')).toBe(true);
+    expect(px).not.toBe(p1);
+  });
+
+  it('refuses to put an app online when it has no page', async () => {
+    const id = (await send(a, 'post', '/apps', { name: 'Only code' }).expect(200)).body.id as string;
+    answer = 'x\n<<<FILE app.js>>>\nlet a=1\n<<<END>>>\n';
+    await build(a, id, 'x').expect(200);
+    const r = await send(a, 'post', `/apps/${id}/publish`).expect(409);
+    expect(JSON.stringify(r.body)).toContain('.html');
+  });
 });
