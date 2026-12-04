@@ -1,4 +1,4 @@
-import { sampleBrief, sampleBuild } from './demo-app.js';
+import { parsePlan, sampleBrief, sampleBuild } from './demo-app.js';
 import type {
   LanguageModelV4,
   LanguageModelV4CallOptions,
@@ -153,7 +153,7 @@ function sampleObject(options: LanguageModelV4CallOptions): unknown {
   if (schema?.properties && 'audience' in schema.properties && 'pages' in schema.properties) {
     const said = lastUserText(options);
     const asked = /"""\n([\s\S]*?)\n"""/.exec(said)?.[1] ?? said;
-    return sampleBrief(/a phone app/.test(said) ? 'mobile' : 'website', asked);
+    return sampleBrief(/a phone app/.test(said) ? 'mobile' : 'website', asked, parsePlan(said));
   }
   if (schema?.properties && 'memories' in schema.properties) return sampleMemories(lastUserText(options));
   if (schema?.properties && 'jackSteps' in schema.properties)

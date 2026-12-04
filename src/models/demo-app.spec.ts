@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { briefSchema, briefText } from '../apps/apps.brief.js';
 import { BUILD_SYSTEM, BUILD_SYSTEM_MOBILE, BuildParser, buildPrompt } from '../apps/apps.logic.js';
-import { sampleBrief, sampleBuild } from './demo-app.js';
+import { parsePlan, sampleBrief, sampleBuild } from './demo-app.js';
 
 /** The stand-in answers must follow the real formats, so the whole flow works without a key. */
 describe('demo plan and build', () => {
@@ -78,10 +78,22 @@ Pages or screens:
 Colours: Cream #fff7ec, Berry #c2255c
 
 Build a blog`;
-    const out = sampleBuild(BUILD_SYSTEM, user);
+    const out = sampleBuild(BUILD_SYSTEM, user) ?? '';
     const html = /<<<FILE index\.html>>>\n([\s\S]*?)<<<END>>>/.exec(out)?.[1] ?? '';
     const hrefs = [...html.matchAll(/href="#([a-z0-9]+)"/g)].map((m) => m[1]!);
     expect(hrefs.length).toBeGreaterThan(3);
     for (const id of hrefs) if (id !== 'top') expect(html).toContain(`id="${id}"`);
+  });
+});
+
+describe('sampleBrief keeps the person edits', () => {
+  it('reads the name and colours back from the plan so far', () => {
+    const prev = parsePlan(
+      'x\n\nThe plan so far (the person may be changing it, keep what still fits):\nName: Nova Blog\nLook and feel: elegant, premium and calm. Airy.\nColours: Ivory #faf7f2, Sage #5f7f6f',
+    )!;
+    const b = sampleBrief('website', 'a blog\n\nChange wanted: add a gallery page', prev);
+    expect(b.name).toBe('Nova Blog');
+    expect(b.look.colors[1]).toEqual({ name: 'Sage', hex: '#5f7f6f' });
+    expect(b.pages.map((p) => p.name)).toContain('Gallery');
   });
 });

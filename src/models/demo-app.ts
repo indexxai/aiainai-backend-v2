@@ -4,7 +4,7 @@
  * believable and follow the same formats. Never used in production (demo mode is refused there).
  */
 
-interface SampleBrief {
+export interface SampleBrief {
   name: string;
   summary: string;
   audience: string;
@@ -135,9 +135,52 @@ function applyChanges(b: SampleBrief, changes: string[]): SampleBrief {
   return b;
 }
 
-export function sampleBrief(kind: 'website' | 'mobile', request: string): SampleBrief {
+/** What the person already approved or edited, read back from the plan text (so edits survive an update). */
+export function parsePlan(text: string): Partial<SampleBrief> | null {
+  const at = text.indexOf('The plan so far');
+  if (at < 0) return null;
+  const t = text.slice(at);
+  const name = /^Name: (.+)$/m.exec(t)?.[1]?.trim();
+  const colours = /^Colours: (.+)$/m.exec(t)?.[1];
+  const look = /^Look and feel: (.+)$/m.exec(t)?.[1];
+  const block = /^Pages or screens:\n((?:- .+\n?)+)/m.exec(t)?.[1];
+  const out: Partial<SampleBrief> = {};
+  if (name) out.name = name;
+  const cols = colours
+    ?.split(/,\s*/)
+    .map((c) => /^(.*?)\s+(#[0-9a-f]{6})$/i.exec(c.trim()))
+    .filter((m): m is RegExpExecArray => !!m)
+    .map((m) => ({ name: m[1]!, hex: m[2]!.toLowerCase() }));
+  const [mood, ...style] = (look ?? '').split(/\.\s+/);
+  if (cols?.length || mood) out.look = { mood: mood ?? '', colors: cols ?? [], style: style.join('. ') };
+  const pages = block
+    ?.split('\n')
+    .map((l) => /^- ([^:]+): (.*)$/.exec(l.trim()))
+    .filter((m): m is RegExpExecArray => !!m)
+    .map((m) => ({ name: m[1]!.trim(), what: m[2]!.trim() }));
+  if (pages?.length) out.pages = pages;
+  return out;
+}
+
+export function sampleBrief(
+  kind: 'website' | 'mobile',
+  request: string,
+  prev?: Partial<SampleBrief> | null,
+): SampleBrief {
   const [first = '', ...rest] = request.split(/\n+\s*Change wanted:\s*/i);
   const brief = baseBrief(kind, first);
+  if (prev) {
+    if (prev.name) brief.name = prev.name;
+    if (prev.pages) brief.pages = prev.pages;
+    if (prev.look) {
+      brief.look = {
+        mood: prev.look.mood || brief.look.mood,
+        colors: prev.look.colors.length ? prev.look.colors : brief.look.colors,
+        style: prev.look.style || brief.look.style,
+      };
+    }
+    if (prev.name) brief.questions = [];
+  }
   return rest.length
     ? applyChanges(
         brief,
