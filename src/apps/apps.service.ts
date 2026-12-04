@@ -29,6 +29,7 @@ import {
   MAX_APPS,
   buildPrompt,
   cleanPath,
+  planFidelity,
   upsertFile,
   titleOf,
   zipApp,
@@ -438,7 +439,6 @@ export class AppsService {
     const changed: string[] = [];
     const removed: string[] = [];
     const notes: string[] = [];
-    const parser = new BuildParser();
     let finished = false;
     let charged = 0;
     let error: { code: string; message: string } | null = null;
@@ -477,7 +477,10 @@ export class AppsService {
       }
     }.bind(this);
 
-    try {
+    // One model pass: the request goes to the builder and its files are saved as they complete.
+    const pass = async function* (this: AppsService, request: string): AsyncGenerator<SseEvent> {
+      const parser = new BuildParser();
+      finished = false;
       for await (const e of this.gateway.stream({
         workspaceId: actor.workspaceId,
         userId: actor.userId,
@@ -485,7 +488,7 @@ export class AppsService {
         tool: 'apps',
         model: input.model ?? BEST,
         system: systemFor(app.kind),
-        messages: [{ role: 'user', content: buildPrompt(files, input.request, app.brief) }],
+        messages: [{ role: 'user', content: buildPrompt(files, request, app.brief) }],
         key: `app:${id.toHexString()}:${new Types.ObjectId().toHexString()}`,
         ref: { kind: 'app', id: id.toHexString() },
         requestId,
@@ -500,11 +503,34 @@ export class AppsService {
         } else if (e.type === 'text') {
           yield* apply(parser.push(e.delta));
         } else {
-          charged = e.credits;
+          charged += e.credits;
           finished = e.outcome === 'ok';
         }
       }
       yield* apply(parser.finish());
+    }.bind(this);
+
+    try {
+      yield* pass(input.request);
+      // The approved plan is the whole site. If the builder added pages nobody asked for (or left one
+      // out), it gets one more go with the exact list, so the person never has to ask twice.
+      const pages = app.kind === 'mobile' ? [] : (app.brief?.pages.map((p) => p.name) ?? []);
+      const gap = finished && pages.length ? planFidelity(files, pages) : null;
+      if (gap && (gap.extra.length || gap.missing.length)) {
+        const fix = [
+          `Fix the pages. The approved plan has exactly these pages: ${pages.join(', ')}.`,
+          gap.extra.length
+            ? `Remove these, which are not in the plan (their header link and their whole section): ${gap.extra.join(', ')}.`
+            : '',
+          gap.missing.length
+            ? `Add these planned pages, each with a header link and a section: ${gap.missing.join(', ')}.`
+            : '',
+          'Change nothing else.',
+        ]
+          .filter(Boolean)
+          .join(' ');
+        yield* pass(fix);
+      }
     } catch (err) {
       error =
         err instanceof AppError

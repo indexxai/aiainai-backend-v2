@@ -13,6 +13,7 @@ describe('apps over HTTP', () => {
   const api = () => request(app.getHttpServer());
   const seen: GatewayRequest[] = [];
   let answer = '';
+  const queue: string[] = [];
   const plans: { system: string; user: string }[] = [];
   const planAnswer = {
     name: 'Sunrise Bakery',
@@ -83,7 +84,8 @@ describe('apps over HTTP', () => {
     gw.stream = async function* (req: GatewayRequest): AsyncGenerator<GatewayEvent> {
       seen.push(req);
       yield { type: 'start', model: { key: 'm', name: 'M', provider: 'p' }, auto: true, credits: 1 };
-      for (let i = 0; i < answer.length; i += 9) yield { type: 'text', delta: answer.slice(i, i + 9) };
+      const say = queue.length ? queue.shift()! : answer;
+      for (let i = 0; i < say.length; i += 9) yield { type: 'text', delta: say.slice(i, i + 9) };
       yield { type: 'finish', outcome: 'ok', credits: 1, usage: { inputTokens: 1, outputTokens: 1 } };
     };
     gw.object = (async (req: {
@@ -178,6 +180,36 @@ describe('apps over HTTP', () => {
     const list = await get(a, '/apps').expect(200);
     const kinds = Object.fromEntries(list.body.map((x: { id: string; kind: string }) => [x.id, x.kind]));
     expect(kinds[id]).toBe('mobile');
+  });
+
+  it('gives the builder one more go when the site has pages that are not in the plan', async () => {
+    const id = (await send(a, 'post', '/apps', { name: 'x' }).expect(200)).body.id as string;
+    const pages = [
+      { name: 'Home', what: 'Welcome' },
+      { name: 'Contact', what: 'A form' },
+    ];
+    await send(a, 'put', `/apps/${id}/brief`, { ...planAnswer, pages }).expect(200);
+    const nav = (links: string) =>
+      `<<<FILE index.html>>>\n<nav aria-label="Main">${links}</nav>\n<<<END>>>\n`;
+    queue.push(
+      `Built.\n${nav('<a href="#a">How it works</a><a href="#c">Contact</a>')}`,
+      `Fixed.\n${nav('<a href="#c">Contact</a>')}`,
+    );
+    const before = seen.length;
+    const res = await build(a, id, 'build it').expect(200);
+    expect(res.body as string).toContain('event: done');
+    expect(seen.length - before).toBe(2);
+    const fix = String(seen.at(-1)!.messages[0]!.content);
+    expect(fix).toMatch(/exactly these pages: Home, Contact/);
+    expect(fix).toContain('how it works');
+    const one = await get(a, `/apps/${id}`).expect(200);
+    expect(one.body.files[0].content).not.toContain('How it works');
+
+    // a faithful build is not run twice
+    queue.push(`Built.\n${nav('<a href="#c">Contact</a>')}`);
+    const n = seen.length;
+    await build(a, id, 'change the colour').expect(200);
+    expect(seen.length - n).toBe(1);
   });
 
   it('plans first in plain words, names a new app, and builds from the approved plan', async () => {

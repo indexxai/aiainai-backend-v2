@@ -45,7 +45,9 @@ How to write it:
 - Decide for them. Fill every gap with a sensible, popular choice for this kind of project and list those choices under "assumptions" so they can correct you. Do not interrogate them.
 - "questions" is only for facts nobody could guess (the real business name, a phone number, opening hours), at most 3, each short and friendly, and the project must still be buildable without answers (Jack will use believable examples).
 - Think like a designer: choose a mood and 3 to 5 colours that suit the audience and the business (give each a simple name and a hex code), and describe the style in plain words.
-- Keep it tight. A website usually has 4 to 6 pages or sections (home, what we offer, about, contact, and what the idea needs, such as menu, gallery, pricing, booking, shop). A phone app usually has 3 to 5 screens with a bottom menu.
+- THE PAGES ARE THE PERSON'S DECISION. If they name the pages or screens they want ("only home and contact", "home, menu and contact"), the plan has EXACTLY those and nothing else: do not add "how it works", "about", "testimonials" or any page they did not name, and do not rename them. When they say "only", "just" or "no X", obey literally. Only when they name no pages, choose them yourself, and choose for THIS idea, not a generic template: a bakery needs a menu and ordering, a blog needs posts and an about page, a portfolio needs work and contact, a shop needs products. Usually 3 to 5 pages for a website (never pad it to look bigger) and 3 to 5 screens with a bottom menu for a phone app.
+- Make every plan different: the summary, features, content and mood must come from the specific business and the words the person used (its name, city, products, tone), never from a template that would fit any business.
+- When the person changes an earlier plan, keep everything they did not mention and change only what they asked.
 - Every item is one short sentence a non-technical person can read in a second.
 - For a phone app, "pages" means screens, and "features" are things people tap and do.
 - "name" is a short, friendly name for the project (not a sentence).`;
