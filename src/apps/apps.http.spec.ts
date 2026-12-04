@@ -322,4 +322,17 @@ describe('apps over HTTP', () => {
     const r = await send(a, 'post', `/apps/${id}/publish`).expect(409);
     expect(JSON.stringify(r.body)).toContain('.html');
   });
+
+  it('takes the new name when a change renames the site, and not on the first build', async () => {
+    const id = (await send(a, 'post', '/apps', { name: 'Tech Niche' }).expect(200)).body.id as string;
+    answer = 'x\n<<<FILE index.html>>>\n<title>Fresh Tech - blog</title><p>hi</p>\n<<<END>>>\n';
+    await build(a, id, 'a blog').expect(200);
+    expect((await get(a, `/apps/${id}`).expect(200)).body.name).toBe('Tech Niche'); // first build keeps the name
+    answer = 'y\n<<<FILE index.html>>>\n<title>Kash Tech</title><p>hi</p>\n<<<END>>>\n';
+    await build(a, id, 'change the name to Kash Tech').expect(200);
+    expect((await get(a, `/apps/${id}`).expect(200)).body.name).toBe('Kash Tech');
+    answer = 'z\n<<<FILE app.js>>>\nlet a=1\n<<<END>>>\n';
+    await build(a, id, 'add js').expect(200);
+    expect((await get(a, `/apps/${id}`).expect(200)).body.name).toBe('Kash Tech');
+  });
 });

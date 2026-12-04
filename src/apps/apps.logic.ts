@@ -205,6 +205,19 @@ export function buildPrompt(files: AppFile[], request: string, brief?: Brief | n
   return `${plan}${current}Request: ${request}`;
 }
 
+/** The page title of index.html (what the person would call the site), or null. */
+export function titleOf(files: AppFile[]): string | null {
+  const html = files.find((f) => f.path === 'index.html')?.content ?? '';
+  const t = /<title>([^<]{1,120})<\/title>/i.exec(html)?.[1];
+  const name = t
+    ?.replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .trim();
+  return name ? name.slice(0, 120) : null;
+}
+
 /** Makes a name usable as a download file name. */
 export function slug(name: string): string {
   return (

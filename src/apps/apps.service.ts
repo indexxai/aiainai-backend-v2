@@ -30,6 +30,7 @@ import {
   buildPrompt,
   cleanPath,
   upsertFile,
+  titleOf,
   zipApp,
   type AppFile,
 } from './apps.logic.js';
@@ -532,11 +533,20 @@ export class AppsService {
             at: new Date(),
           }
         : null;
+    // The person renamed the site (its page title changed): the app takes the new name everywhere.
+    const before = titleOf(app.files);
+    const after = titleOf(files);
+    const renamed = before && after && after !== before && after !== app.name ? after : null;
     const saved = await this.apps
       .findOneAndUpdate(
         { _id: id },
         {
-          $set: { status, error: error?.message ?? null },
+          $set: {
+            status,
+            error: error?.message ?? null,
+            ...(renamed && { name: renamed.slice(0, 120) }),
+            ...(renamed && app.brief && { 'brief.name': renamed.slice(0, 120) }),
+          },
           $inc: { credits: charged },
           ...(step && { $push: { steps: step } }),
         },
