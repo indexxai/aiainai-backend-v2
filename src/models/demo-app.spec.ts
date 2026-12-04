@@ -48,3 +48,17 @@ describe('sampleBrief changes', () => {
     expect(b.pages.at(-1)?.name).toBe('Contact');
   });
 });
+
+describe('sampleBrief vague changes', () => {
+  it('switches to a different palette for "change the theme" and takes a name answer', () => {
+    const a = sampleBrief('website', 'a website for tech niche');
+    const b = sampleBrief('website', 'a website for tech niche\n\nChange wanted: change the theme plz');
+    expect(b.look.colors[1]).not.toEqual(a.look.colors[1]);
+    const c = sampleBrief(
+      'website',
+      'a website for tech niche\n\nChange wanted: What is the real name of your business or project? Nova Labs',
+    );
+    expect(c.name).toBe('Nova Labs');
+    expect(c.questions).toEqual([]);
+  });
+});

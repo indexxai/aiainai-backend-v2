@@ -88,6 +88,12 @@ const MOODS: [RegExp, string][] = [
 /** Applies the person's "change wanted" notes (sample): colour, mood and pages added or removed. */
 function applyChanges(b: SampleBrief, changes: string[]): SampleBrief {
   for (const c of changes) {
+    const asked = /^What is the real name of your business or project\?\s*(.+)$/i.exec(c.trim())?.[1];
+    if (asked) {
+      b.name = asked.trim().slice(0, 60);
+      b.questions = [];
+      continue;
+    }
     const shade = SHADES.find(([re]) => re.test(c));
     if (shade) {
       const [, name, hex] = shade;
@@ -96,6 +102,13 @@ function applyChanges(b: SampleBrief, changes: string[]): SampleBrief {
       if (dark) colors[0] = { name, hex };
       else colors[1] = { name, hex };
       b.look = { ...b.look, colors, style: `${b.look.style}. Main colour is now ${name.toLowerCase()}` };
+    }
+    if (!shade && /\b(?:theme|colou?rs?|palette|look)\b/i.test(c)) {
+      const all = [...PALETTES.map((p) => p.colors), DEFAULT_PALETTE.colors];
+      const now = b.look.colors[1]?.hex;
+      const at = all.findIndex((cols) => cols[1]?.[1] === now);
+      const next = all[(at + 1) % all.length]!;
+      b.look = { ...b.look, colors: next.map(([name, hex]) => ({ name, hex })) };
     }
     const mood = MOODS.find(([re]) => re.test(c));
     if (mood) b.look = { ...b.look, mood: mood[1] };
@@ -125,7 +138,12 @@ function applyChanges(b: SampleBrief, changes: string[]): SampleBrief {
 export function sampleBrief(kind: 'website' | 'mobile', request: string): SampleBrief {
   const [first = '', ...rest] = request.split(/\n+\s*Change wanted:\s*/i);
   const brief = baseBrief(kind, first);
-  return rest.length ? applyChanges(brief, rest) : brief;
+  return rest.length
+    ? applyChanges(
+        brief,
+        rest.flatMap((r) => r.split(/;\s+/)),
+      )
+    : brief;
 }
 
 function baseBrief(kind: 'website' | 'mobile', request: string): SampleBrief {
