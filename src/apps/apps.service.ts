@@ -6,6 +6,7 @@ import { liveRuns, runKey } from '../common/live-runs.js';
 import { scoped } from '../database/scoped.js';
 import { AppBuild, type AppKind } from '../database/schemas/app-build.schema.js';
 import type { Plan } from '../database/schemas/workspace.schema.js';
+import { BEST } from '../models/models.logic.js';
 import { GatewayService } from '../gateway/gateway.service.js';
 import type { SseEvent } from '../chats/sse.js';
 import type { AppDto, AppSummaryDto, PlanResultDto } from './apps.dto.js';
@@ -140,7 +141,7 @@ export class AppsService {
       userId: actor.userId,
       plan: actor.plan,
       tool: 'apps',
-      model: input.model ?? 'auto',
+      model: input.model ?? BEST,
       system: PLAN_SYSTEM,
       messages: [
         {
@@ -306,7 +307,7 @@ export class AppsService {
         userId: actor.userId,
         plan: actor.plan,
         tool: 'apps',
-        model: input.model ?? 'auto',
+        model: input.model ?? BEST,
         system: systemFor(app.kind),
         messages: [{ role: 'user', content: buildPrompt(files, input.request, app.brief) }],
         key: `app:${id.toHexString()}:${new Types.ObjectId().toHexString()}`,
