@@ -85,6 +85,26 @@ const MOODS: [RegExp, string][] = [
   [/professional|serious|corporate/i, 'professional, clear and trustworthy'],
 ];
 
+/** "change the name from A to B", "rename it to B", "call it B": the new name, or null. */
+export function newName(text: string): string | null {
+  const t = text.trim().replace(/\s+/g, ' ');
+  const m =
+    /\b(?:change|rename|replace|update|set|make)\s+(?:the\s+)?(?:(?:site|website|app|brand|business|project)\s+)?(?:name|title|brand)(?:\s+of\s+(?:the\s+)?(?:site|website|app|page))?(?:\s+from\s+.+?)?\s+(?:to|as|into)\s+(.+)$/i.exec(
+      t,
+    ) ??
+    /\b(?:rename(?:\s+(?:it|this|the\s+(?:site|website|app)))?|call\s+it|name\s+it)\s+(?:to\s+|as\s+)?(.+)$/i.exec(
+      t,
+    ) ??
+    /\b(?:the\s+)?(?:name|title)\s+(?:should\s+be|is|will\s+be)\s+(.+)$/i.exec(t);
+  const name = m?.[1]
+    ?.trim()
+    .replace(/^["'“‘]+|["'”’.!?]+$/g, '')
+    .replace(/\s+(?:please|plz|pls)$/i, '')
+    .trim()
+    .slice(0, 60);
+  return name && name.length >= 2 ? name : null;
+}
+
 /** Applies the person's "change wanted" notes (sample): colour, mood and pages added or removed. */
 function applyChanges(b: SampleBrief, changes: string[]): SampleBrief {
   for (const c of changes) {
@@ -93,6 +113,11 @@ function applyChanges(b: SampleBrief, changes: string[]): SampleBrief {
       b.name = asked.trim().slice(0, 60);
       b.questions = [];
       continue;
+    }
+    const renamed = newName(c);
+    if (renamed) {
+      b.name = renamed;
+      b.questions = [];
     }
     const shade = SHADES.find(([re]) => re.test(c));
     if (shade) {
@@ -103,7 +128,7 @@ function applyChanges(b: SampleBrief, changes: string[]): SampleBrief {
       else colors[1] = { name, hex };
       b.look = { ...b.look, colors, style: `${b.look.style}. Main colour is now ${name.toLowerCase()}` };
     }
-    if (!shade && /\b(?:theme|colou?rs?|palette|look)\b/i.test(c)) {
+    if (!shade && !renamed && /\b(?:theme|colou?rs?|palette|look)\b/i.test(c)) {
       const all = [...PALETTES.map((p) => p.colors), DEFAULT_PALETTE.colors];
       const now = b.look.colors[1]?.hex;
       const at = all.findIndex((cols) => cols[1]?.[1] === now);
@@ -495,11 +520,86 @@ document.querySelectorAll('.row').forEach(r=>r.addEventListener('click',open));
   ].join('\n');
 }
 
+const unesc = (s: string) =>
+  s
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+
+/**
+ * What the current files already say (name, colours, menu) so a change builds on them and not on
+ * the older plan. Null when there are no files yet (the first build follows the plan).
+ */
+function fromFiles(user: string, p: Parsed): Parsed | null {
+  if (!/<<<FILE /.test(user)) return null;
+  const head = user.slice(0, user.indexOf('Request: ') >= 0 ? user.lastIndexOf('Request: ') : undefined);
+  const name = /<title>([^<]+)<\/title>/.exec(head)?.[1];
+  const css =
+    /--bg:(#[0-9a-f]{6});--brand:(#[0-9a-f]{6});--accent:(#[0-9a-f]{6});--text:(#[0-9a-f]{6})/i.exec(head);
+  const nav = /<nav aria-label="Main">(.*?)<\/nav>/s.exec(head)?.[1];
+  const menu = nav ? [...nav.matchAll(/<a [^>]*>([^<]+)<\/a>/g)].map((m) => unesc(m[1]!)) : [];
+  return {
+    ...p,
+    name: name ? unesc(name) : p.name,
+    colors: css ? [css[1]!, css[2]!, css[3]!, css[4]!] : p.colors,
+    pages: menu.length ? ['Home', ...menu] : p.pages,
+  };
+}
+
+/** Applies a change request (rename, colours, mood, pages) to what is already built. */
+function applyEdit(p: Parsed): { parsed: Parsed; did: string[] } {
+  const roles = ['Background', 'Brand', 'Accent', 'Ink'];
+  const b: SampleBrief = {
+    name: p.name,
+    summary: p.summary,
+    audience: '',
+    goal: p.goal,
+    pages: p.pages.map((name) => ({ name, what: '' })),
+    features: p.features,
+    look: { mood: '', colors: p.colors.map((hex, i) => ({ name: roles[i] ?? 'Colour', hex })), style: '' },
+    content: [],
+    assumptions: [],
+    questions: [],
+  };
+  applyChanges(
+    b,
+    p.request.split(/;\s+|\n+/).filter((x) => x.trim()),
+  );
+  const did: string[] = [];
+  if (b.name !== p.name) did.push(`renamed it to “${b.name}”`);
+  if (b.look.colors.map((c) => c.hex).join() !== p.colors.join()) did.push('changed the colours');
+  const was = p.pages.map((x) => x.toLowerCase());
+  const now = b.pages.map((x) => x.name.toLowerCase());
+  const added = b.pages.filter((x) => !was.includes(x.name.toLowerCase())).map((x) => x.name);
+  const gone = p.pages.filter((x) => !now.includes(x.toLowerCase()));
+  if (added.length) did.push(`added ${added.join(' and ')}`);
+  if (gone.length) did.push(`removed ${gone.join(' and ')}`);
+  return {
+    parsed: {
+      ...p,
+      name: b.name,
+      colors: b.look.colors.map((c) => c.hex),
+      pages: b.pages.map((x) => x.name),
+    },
+    did,
+  };
+}
+
 /** A sample build for the builder prompts, or null when the call is not a build. */
 export function sampleBuild(system: string, user: string): string | null {
   const isMobile = /mobile app builder/.test(system);
   if (!isMobile && !/app builder/.test(system)) return null;
-  const parsed = parsePrompt(user);
+  let parsed = parsePrompt(user);
+  const current = fromFiles(user, parsed);
+  if (current) {
+    const edit = applyEdit(current);
+    parsed = edit.parsed;
+    const lead = edit.did.length
+      ? `Done: I ${edit.did.join(', ')}.`
+      : `I rebuilt ${parsed.name} with your change. If it is not what you meant, say it another way, for example “change the name to Kash Tech” or “make it green”.`;
+    return `${lead}\n${isMobile ? mobile(parsed) : website(parsed)}\n`;
+  }
   const lead = isMobile
     ? `Building ${parsed.name} as a phone app with a bottom menu and tappable screens.`
     : `Building ${parsed.name} as a one-page website with a hero, cards, steps and a contact form.`;
