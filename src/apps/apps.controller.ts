@@ -20,6 +20,7 @@ import { requestIdOf, sendSse } from '../chats/sse.js';
 import { briefSchema } from './apps.brief.js';
 import { WorkspacesService } from '../workspaces/workspaces.service.js';
 import {
+  AddressDto,
   AppDto,
   AppSummaryDto,
   BriefDto,
@@ -208,6 +209,14 @@ export class AppsController {
     await sendSse(req, res, runKey.app(id), (signal) =>
       this.apps.build(actor, app, input, signal, requestId),
     );
+  }
+
+  @Get(':id/address')
+  @ApiOperation({ summary: 'The address this app would be put online at (nothing is claimed)' })
+  @ApiOkResponse({ type: AddressDto })
+  @ApiNotFoundResponse({ type: ApiErrorResponse })
+  async address(@CurrentUser() user: SessionUser, @Param('id') id: string): Promise<AddressDto> {
+    return this.apps.address(await this.actor(user), user, id);
   }
 
   @Post(':id/publish')

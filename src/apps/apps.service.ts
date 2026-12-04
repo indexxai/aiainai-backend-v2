@@ -9,7 +9,7 @@ import type { Plan } from '../database/schemas/workspace.schema.js';
 import { BEST } from '../models/models.logic.js';
 import { GatewayService } from '../gateway/gateway.service.js';
 import type { SseEvent } from '../chats/sse.js';
-import type { AppDto, AppSummaryDto, LiveDto, PlanResultDto } from './apps.dto.js';
+import type { AddressDto, AppDto, AppSummaryDto, LiveDto, PlanResultDto } from './apps.dto.js';
 import { UserProfile } from '../database/schemas/user-profile.schema.js';
 import {
   firstFree,
@@ -173,6 +173,30 @@ export class AppsService {
       }
     }
     throw new AppError('conflict', 'We couldn’t pick an address for you. Try again.', HttpStatus.CONFLICT);
+  }
+
+  /** The address the app would get (or already has), without claiming anything. */
+  async address(
+    actor: AppActor,
+    user: { id: string; name: string; email: string },
+    id: string,
+  ): Promise<AddressDto> {
+    const a = await this.find(actor, id);
+    if (a.publishedOwner && a.publishedSlug)
+      return { handle: a.publishedOwner, slug: a.publishedSlug, fixed: true };
+    const profile = await this.profiles.findOne({ userId: user.id }).lean<{ handle?: string }>();
+    const handle =
+      profile?.handle ??
+      (await firstFree(
+        handleBase(user.name, user.email),
+        async (h) => RESERVED.has(h) || !!(await this.profiles.findOne({ handle: h }, { _id: 1 }).lean()),
+      ));
+    const slug = await firstFree(
+      slugBase(a.name),
+      async (s) =>
+        !!(await this.apps.findOne({ publishedOwner: handle, publishedSlug: s }, { _id: 1 }).lean()),
+    );
+    return { handle, slug, fixed: false };
   }
 
   /**

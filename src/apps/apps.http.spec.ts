@@ -215,6 +215,13 @@ describe('apps over HTTP', () => {
       '<<<FILE about.html>>>\n<p>About us</p>\n<<<END>>>\n<<<FILE style.css>>>\nbody{color:red}\n<<<END>>>\n';
     await build(a, id, 'a bakery').expect(200);
 
+    const preview = (await get(a, `/apps/${id}/address`).expect(200)).body as {
+      handle: string;
+      slug: string;
+      fixed: boolean;
+    };
+    expect(preview).toMatchObject({ slug: 'sunrise-bakery', fixed: false });
+    await get(b, `/apps/${id}/address`).expect(404);
     const first = await send(a, 'post', `/apps/${id}/publish`).expect(200);
     const live = first.body.live as {
       path: string;
@@ -227,6 +234,11 @@ describe('apps over HTTP', () => {
     expect(live.slug).toBe('sunrise-bakery');
     expect(live.path).toBe(`/${live.handle}/sunrise-bakery`);
     expect(live).toMatchObject({ online: true, version: 1, behind: false });
+    expect(live.handle).toBe(preview.handle); // what we showed is what they got
+    expect((await get(a, `/apps/${id}/address`).expect(200)).body).toMatchObject({
+      slug: live.slug,
+      fixed: true,
+    });
 
     // visitors need no sign-in
     const home = await api().get(`/api/sites${live.path}`).expect(200);

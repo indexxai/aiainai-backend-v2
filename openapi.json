@@ -4172,6 +4172,57 @@
         ]
       }
     },
+    "/api/apps/{id}/address": {
+      "get": {
+        "operationId": "AppsController_address",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddressDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The address this app would be put online at (nothing is claimed)",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
     "/api/apps/{id}/publish": {
       "post": {
         "description": "The first time this picks the address (from your name and the app’s name, or the `slug` you send) and keeps it for good. Calling it again puts the latest version online at the same address.",
@@ -8911,6 +8962,28 @@
         },
         "required": [
           "request"
+        ]
+      },
+      "AddressDto": {
+        "type": "object",
+        "properties": {
+          "handle": {
+            "type": "string",
+            "example": "ayesha-khan"
+          },
+          "slug": {
+            "type": "string",
+            "example": "sunrise-bakery"
+          },
+          "fixed": {
+            "type": "boolean",
+            "description": "True when the app already has this address (it is online or was before)"
+          }
+        },
+        "required": [
+          "handle",
+          "slug",
+          "fixed"
         ]
       },
       "PublishAppDto": {

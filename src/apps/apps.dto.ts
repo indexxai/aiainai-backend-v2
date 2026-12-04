@@ -64,6 +64,13 @@ export class LiveDto {
   @ApiProperty({ description: 'True when the app has changes that visitors can’t see yet' }) behind!: boolean;
 }
 
+export class AddressDto {
+  @ApiProperty({ example: 'ayesha-khan' }) handle!: string;
+  @ApiProperty({ example: 'sunrise-bakery' }) slug!: string;
+  @ApiProperty({ description: 'True when the app already has this address (it is online or was before)' })
+  fixed!: boolean;
+}
+
 export class PublishAppDto {
   @ApiPropertyOptional({
     example: 'sunrise-bakery',
