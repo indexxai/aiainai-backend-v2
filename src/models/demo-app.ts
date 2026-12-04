@@ -282,9 +282,12 @@ function website(p: Parsed): string {
   const features = (
     p.features.length ? p.features : ['Easy to use', 'Made with care', 'Friendly help']
   ).slice(0, 6);
+  const last = pages.length - 1;
+  const idOf = (j: number) => (j === last && j >= 3 ? 'contact' : `s${j}`);
   const nav = pages
-    .filter((n) => !/^home$/i.test(n))
-    .map((n, i) => `<a href="#s${i + 1}">${esc(n)}</a>`)
+    .map((n, j) => [n, j] as const)
+    .filter(([n]) => !/^home$/i.test(n))
+    .map(([n, j]) => `<a href="#${idOf(j)}">${esc(n)}</a>`)
     .join('');
   const cards = features
     .map(
@@ -292,6 +295,14 @@ function website(p: Parsed): string {
         `<article class="card reveal" style="--d:${i * 70}ms"><span class="ic">${icon(i)}</span><h3>${esc(f.split(/[.,;]/)[0]!.slice(0, 48))}</h3><p>${esc(f)}. Written with care so it is simple to understand and pleasant to use.</p></article>`,
     )
     .join('');
+  const extras = pages
+    .map((n, j) => [n, j] as const)
+    .filter(([, j]) => j >= 3 && j < last)
+    .map(
+      ([n, j]) =>
+        `<section id="s${j}"><div class="wrap"><h2 class="reveal">${esc(n)}</h2><p class="sub reveal">${esc(p.summary)}</p><div class="grid">${cards}</div></div></section>`,
+    )
+    .join('\n');
   const css = `:root{--bg:${t.bg};--brand:${t.brand};--accent:${t.accent};--text:${t.text};--muted:${t.muted};--surface:${t.surface};--line:${t.line};--on-brand:${t.onBrand};--radius:18px;--shadow:0 1px 2px rgba(0,0,0,.06),0 12px 32px -12px rgba(0,0,0,.25)}
 *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--bg);color:var(--text);font:1.0625rem/1.6 system-ui,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
 ::selection{background:var(--brand);color:var(--on-brand)}a{color:inherit;text-decoration:none}
@@ -362,7 +373,8 @@ form.addEventListener('submit',e=>{e.preventDefault();const d=Object.fromEntries
 <section id="s1" class="alt"><div class="wrap"><h2 class="reveal">${esc(pages[1] ?? 'What we offer')}</h2><p class="sub reveal">Everything you need, nothing you do not.</p><div class="grid">${cards}</div></div></section>
 <section id="s2"><div class="wrap"><h2 class="reveal">${esc(pages[2] ?? 'How it works')}</h2><p class="sub reveal">Three easy steps from hello to done.</p><div class="steps"><div class="step reveal"><h3>Say hello</h3><p>Tell us what you need in a sentence or two.</p></div><div class="step reveal" style="--d:90ms"><h3>We take care of it</h3><p>We do the hard part, you stay in the loop.</p></div><div class="step reveal" style="--d:180ms"><h3>Enjoy the result</h3><p>Simple, beautiful and ready to use.</p></div></div></div></section>
 <section class="alt"><div class="wrap"><div class="band reveal"><h2>Ready when you are</h2><p>${esc(p.goal)} in a minute. No pressure, no fine print.</p><a class="btn" href="#contact">${esc(label(p.goal, 24))}</a></div></div></section>
-<section id="contact"><div class="wrap"><h2 class="reveal">${esc(pages[3] ?? 'Contact')}</h2><p class="sub reveal">Write a few words and we will get back to you.</p><form class="reveal"><label>Your name<input name="name" required autocomplete="name"></label><label>Email<input name="email" type="email" required autocomplete="email"></label><label>Message<textarea name="message" rows="4" required></textarea></label><button class="btn primary" type="submit">Send message</button></form><div class="ok" role="status"><b>Thank you!</b> Your message is on its way. We usually reply the same day.</div></div></section>
+${extras}
+<section id="contact"><div class="wrap"><h2 class="reveal">${esc(pages[last >= 3 ? last : 3] ?? 'Contact')}</h2><p class="sub reveal">Write a few words and we will get back to you.</p><form class="reveal"><label>Your name<input name="name" required autocomplete="name"></label><label>Email<input name="email" type="email" required autocomplete="email"></label><label>Message<textarea name="message" rows="4" required></textarea></label><button class="btn primary" type="submit">Send message</button></form><div class="ok" role="status"><b>Thank you!</b> Your message is on its way. We usually reply the same day.</div></div></section>
 </main>
 <footer><div class="wrap foot"><span>© ${esc(p.name)}</span><span>Made with Jack</span></div></footer>
 <script src="app.js"></script>

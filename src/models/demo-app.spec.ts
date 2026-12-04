@@ -62,3 +62,26 @@ describe('sampleBrief vague changes', () => {
     expect(c.questions).toEqual([]);
   });
 });
+
+describe('demo website links', () => {
+  it('every menu link points at a section that exists', () => {
+    const user = `Approved plan (build exactly this, in this style and these colours):
+Name: Tech Niche
+What it is: A blog about tech.
+Pages or screens:
+- Home: start
+- What we offer: cards
+- How it works: steps
+- Gallery: pictures
+- Pricing: plans
+- Contact: form
+Colours: Cream #fff7ec, Berry #c2255c
+
+Build a blog`;
+    const out = sampleBuild(BUILD_SYSTEM, user);
+    const html = /<<<FILE index\.html>>>\n([\s\S]*?)<<<END>>>/.exec(out)?.[1] ?? '';
+    const hrefs = [...html.matchAll(/href="#([a-z0-9]+)"/g)].map((m) => m[1]!);
+    expect(hrefs.length).toBeGreaterThan(3);
+    for (const id of hrefs) if (id !== 'top') expect(html).toContain(`id="${id}"`);
+  });
+});
