@@ -197,7 +197,7 @@ export function systemFor(kind: 'website' | 'mobile' | undefined): string {
 /** The user's turn: the approved plan, the current files (so edits build on them) and the request. */
 export function buildPrompt(files: AppFile[], request: string, brief?: Brief | null): string {
   const plan = brief
-    ? `Approved plan (build exactly this, in this style and these colours):\n${briefText(brief)}\n\n`
+    ? `Approved plan (build exactly this, in this style and these colours):\n${briefText(brief)}\n\nPage contract: the site has exactly these ${brief.pages.length} ${brief.pages.length === 1 ? 'page' : 'pages'}, in this order: ${brief.pages.map((p) => p.name).join(', ')}. Give each its own header link and section (or its own tab and screen in a phone app), and add no other page or section (the footer and the hero are fine). If the request below asks for a page to be added or removed, change the list accordingly.\n\n`
     : '';
   const current = files.length
     ? `Current files:\n\n${files.map((f) => `<<<FILE ${f.path}>>>\n${f.content}\n<<<END>>>`).join('\n')}\n\n`
@@ -235,4 +235,32 @@ export function zipApp(name: string, files: AppFile[]): Uint8Array {
   const entries: Record<string, Uint8Array> = {};
   for (const f of files) entries[`${dir}/${f.path}`] = strToU8(f.content);
   return zipSync(entries, { level: 6 });
+}
+
+const plain = (s: string) =>
+  s
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+
+/**
+ * Does the built website have exactly the pages the person approved? Compares the header links of
+ * index.html with the plan (Home is the top of the page and needs no link). `extra` are links to
+ * pages nobody asked for, `missing` are planned pages without a link.
+ */
+export function planFidelity(files: AppFile[], pages: string[]): { extra: string[]; missing: string[] } {
+  const html = files.find((f) => f.path === 'index.html')?.content ?? '';
+  const nav = /<nav[^>]*>([\s\S]*?)<\/nav>/i.exec(html)?.[1] ?? '';
+  const links = [...nav.matchAll(/<a\s[^>]*>([^<]+)<\/a>/gi)]
+    .map((m) => plain(m[1]!))
+    .filter((n) => n && n !== 'home');
+  const want = pages.map(plain).filter((n) => n !== 'home');
+  return {
+    extra: links.filter((n) => !want.includes(n)),
+    missing: want.filter((n) => !links.includes(n)),
+  };
 }

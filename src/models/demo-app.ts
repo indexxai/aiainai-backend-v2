@@ -51,6 +51,39 @@ const PALETTES: { match: RegExp; mood: string; style: string; colors: [string, s
       ['Snow', '#f4f4f6'],
     ],
   },
+  {
+    match: /$^/,
+    mood: 'cosy, bold and appetising',
+    style: 'Deep espresso background, ember accents, big serif headlines and generous menu spacing',
+    colors: [
+      ['Espresso', '#1f1612'],
+      ['Ember', '#e4572e'],
+      ['Saffron', '#f2b134'],
+      ['Cream', '#f6ece0'],
+    ],
+  },
+  {
+    match: /$^/,
+    mood: 'thoughtful, warm and easy to read',
+    style: 'Paper-toned background, serif headlines, narrow reading column and quiet accents',
+    colors: [
+      ['Paper', '#faf6ef'],
+      ['Terracotta', '#c2410c'],
+      ['Sage', '#7a9e7e'],
+      ['Ink', '#1c1917'],
+    ],
+  },
+  {
+    match: /$^/,
+    mood: 'fresh, clean and trustworthy',
+    style: 'Bright background, clear product cards, one confident accent and easy-to-tap buttons',
+    colors: [
+      ['Snow', '#fafaf9'],
+      ['Teal', '#0f766e'],
+      ['Amber', '#f59e0b'],
+      ['Ink', '#18181b'],
+    ],
+  },
 ];
 const DEFAULT_PALETTE = {
   mood: 'modern, clear and friendly',
@@ -137,6 +170,15 @@ function applyChanges(b: SampleBrief, changes: string[]): SampleBrief {
     }
     const mood = MOODS.find(([re]) => re.test(c));
     if (mood) b.look = { ...b.look, mood: mood[1] };
+    const only = onlyPages(c);
+    if (only) {
+      b.pages = only.map((name) => ({
+        name,
+        what: b.pages.find((p) => p.name.toLowerCase() === name.toLowerCase())?.what ?? whatFor(name),
+      }));
+      b.assumptions = [...b.assumptions, `Updated as you asked: ${c.replace(/\s+/g, ' ').slice(0, 120)}`];
+      continue;
+    }
     for (const m of c.matchAll(
       /\badd(?:\s+(?:a|an|the))?\s+([a-z' -]{2,28}?)\s*(?:page|screen|section|tab)?(?=\s+(?:and|with|too|please|to)\b|[,.;]|$)/gi,
     )) {
@@ -194,6 +236,8 @@ export function sampleBrief(
 ): SampleBrief {
   const [first = '', ...rest] = request.split(/\n+\s*Change wanted:\s*/i);
   const brief = baseBrief(kind, first);
+  const asked = onlyPages(first);
+  if (asked) brief.pages = asked.map((name) => ({ name, what: whatFor(name) }));
   if (prev) {
     if (prev.name) brief.name = prev.name;
     if (prev.pages) brief.pages = prev.pages;
@@ -214,6 +258,252 @@ export function sampleBrief(
     : brief;
 }
 
+const PAGE_WORDS = /\b(?:pages?|screens?|sections?|tabs?)\b/gi;
+
+/** "only home and contact us", "just Home, About and Contact": the exact pages asked for, or null. */
+export function onlyPages(text: string): string[] | null {
+  const t = text.replace(/\s+/g, ' ');
+  const m =
+    /\b(?:only|just)\s+(?:(?:give|show|gimme|build|make|create|add|keep|have|need|want|include|put)(?:\s+me)?\s+)?(?:(?:the|these|those|a|an|my|our|two|three|four|2|3|4)\s+)*(.+)$/i.exec(
+      t,
+    ) ?? /\b(?:keep|use)\s+(?:only|just)\s+(.+)$/i.exec(t);
+  if (!m) return null;
+  const tail = m[1]!.replace(/[.!?]+$/g, '').replace(/\s+(?:please|plz|pls)$/i, '');
+  const names = tail
+    .split(/\s*(?:,|&|\band\b|\+)\s*/i)
+    .map((x) =>
+      x
+        .replace(PAGE_WORDS, '')
+        .replace(/^(?:the|a|an|my|our)\s+/i, '')
+        .trim(),
+    )
+    .filter(Boolean);
+  if (!names.length || names.length > 8) return null;
+  if (names.some((n) => n.split(' ').length > 3 || n.length > 28)) return null;
+  const aboutPages = /\b(?:pages?|screens?|sections?|tabs?)\b/i.test(t);
+  if (!aboutPages && !names.every((n) => PAGE_WHAT.some(([re]) => re.test(n)))) return null;
+  const out = [...new Set(names.map((n) => title(n.toLowerCase())))];
+  return out.length ? out : null;
+}
+
+const PAGE_WHAT: [RegExp, string][] = [
+  [/^home$/i, 'A welcoming headline, a short promise and one clear button'],
+  [/contact|get in touch|reach/i, 'A short form and the details to reach you'],
+  [/about|story|team/i, 'Who is behind it and why they do it'],
+  [/menu|price|pricing|plans?/i, 'What is on offer, with clear prices'],
+  [/gallery|work|portfolio|projects?/i, 'A grid of pictures and examples'],
+  [/blog|posts?|articles?|news/i, 'The latest posts, newest first'],
+  [/faq|questions/i, 'Quick answers to common questions'],
+  [/shop|products?|store/i, 'Products to browse and order'],
+  [/services?|offer/i, 'The main things people can get, as simple cards'],
+];
+const whatFor = (name: string) =>
+  PAGE_WHAT.find(([re]) => re.test(name))?.[1] ?? `The ${name.toLowerCase()} page, as you asked`;
+
+/* ── Kinds of site: each one gets its own pages, words and look ─────────────── */
+
+type Arch = 'bakery' | 'restaurant' | 'blog' | 'portfolio' | 'shop' | 'wellness' | 'tech' | 'general';
+
+const ARCH_RULES: [Arch, RegExp][] = [
+  [
+    'bakery',
+    /\bbak+(?:er|ery|ing)\w*|\bcake|\bbread|\bpastr|\bcupcake|\bdessert|\bpatisserie|\bdonut|\bcookie|\bcafe\b|\bcoffee|\btea\b|\bbrunch/i,
+  ],
+  [
+    'restaurant',
+    /\brestaurant|\bpizza|\bburger|\bgrill|\bbistro|\bdiner|\bfood\b|\bkitchen|\bcatering|\bsushi|\bbar\b/i,
+  ],
+  ['blog', /\bblog|\bjournal|\bmagazine|\bnewsletter|\barticles?\b|\bwriter|\bwriting|\bnews\b/i],
+  [
+    'wellness',
+    /\byoga|\bgym|\bfitness|\bspa\b|\bwellness|\bpilates|\bmassage|\bsalon|\bclinic|\bdent|\bmeditat/i,
+  ],
+  [
+    'portfolio',
+    /\bportfolio|\bphotograph|\bdesigner|\billustrat|\bartist|\bfreelanc|\bagency|\bcreative|\bfilm|\bmusician/i,
+  ],
+  [
+    'shop',
+    /\bshop\b|\bstore\b|\be-?commerce|\bboutique|\bmerch|\bproducts?\b|\bsell(?:ing)?\b|\bclothing|\bjewel/i,
+  ],
+  [
+    'tech',
+    /\bsaas|\bsoftware|\bstartup|\bAI\b|\bapp\b|\bplatform|\bdashboard|\btech\b|\bcrypto|\bdeveloper/i,
+  ],
+];
+const archetypeOf = (text: string): Arch => ARCH_RULES.find(([, re]) => re.test(text))?.[0] ?? 'general';
+
+const ARCH_PAGES: Record<Arch, [string, string][]> = {
+  bakery: [
+    ['Home', 'A warm welcome, today’s bakes and one button to order'],
+    ['Menu', 'Breads, pastries and cakes, with prices'],
+    ['About', 'The bakers, the recipes and why they bake'],
+    ['Contact', 'Order a cake, find the shop and opening hours'],
+  ],
+  restaurant: [
+    ['Home', 'A mouth-watering welcome and a button to book a table'],
+    ['Menu', 'Starters, mains and desserts, with prices'],
+    ['About', 'The kitchen, the cooks and the story'],
+    ['Contact', 'Book a table, find us and opening hours'],
+  ],
+  blog: [
+    ['Home', 'A short introduction and the newest post up front'],
+    ['Posts', 'The latest articles, newest first'],
+    ['About', 'Who writes here and what it is about'],
+    ['Contact', 'A short form to say hello or pitch an idea'],
+  ],
+  portfolio: [
+    ['Home', 'A confident headline and the best piece of work'],
+    ['Work', 'A grid of selected projects'],
+    ['About', 'Who you are and how you work'],
+    ['Contact', 'A short form to start a project'],
+  ],
+  shop: [
+    ['Home', 'A bold welcome with this season’s favourites'],
+    ['Shop', 'Products to browse, with prices'],
+    ['About', 'The story behind the products'],
+    ['Contact', 'Questions, orders and delivery details'],
+  ],
+  wellness: [
+    ['Home', 'A calm welcome and a button to book a first visit'],
+    ['Classes', 'What is on offer, with times and prices'],
+    ['About', 'The people and the approach'],
+    ['Contact', 'Book a visit and find the studio'],
+  ],
+  tech: [
+    ['Home', 'A clear promise, one button and a look at the product'],
+    ['Features', 'What it does, in a few simple cards'],
+    ['Pricing', 'Plans in plain words'],
+    ['Contact', 'Talk to the team or ask for a demo'],
+  ],
+  general: [
+    ['Home', 'A welcoming headline, a short promise and one clear button'],
+    ['What we offer', 'The main things people can get, as simple cards'],
+    ['About', 'Who is behind it and why they do it'],
+    ['Contact', 'A short form and the details to reach you'],
+  ],
+};
+
+interface ArchCopy {
+  eyebrow: string;
+  h1: (name: string) => string;
+  cta: string;
+  second: string;
+  audience: string;
+  goal: string;
+  summary: (what: string) => string;
+  features: string[];
+  display: string;
+}
+const SERIF = '"Iowan Old Style","Palatino Linotype",Georgia,serif';
+const SANS = 'system-ui,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif';
+const ROUND = 'ui-rounded,"SF Pro Rounded",Nunito,system-ui,sans-serif';
+const ARCH_COPY: Record<Arch, ArchCopy> = {
+  bakery: {
+    eyebrow: 'Baked fresh every morning',
+    h1: () => 'Warm bread and <em>sweet mornings</em>',
+    cta: 'Order now',
+    second: 'See the menu',
+    audience: 'Neighbours and visitors who love fresh bread, pastries and custom cakes',
+    goal: 'Order a cake or drop in for something fresh',
+    summary: (w) =>
+      `${w} is a neighbourhood bakery making bread, pastries and cakes from scratch every morning.`,
+    features: [
+      'Fresh bread and pastries every morning',
+      'Custom cakes for birthdays and weddings',
+      'Order ahead and skip the queue',
+    ],
+    display: SERIF,
+  },
+  restaurant: {
+    eyebrow: 'Cooked to order, shared at the table',
+    h1: () => 'Good food, <em>good company</em>',
+    cta: 'Book a table',
+    second: 'See the menu',
+    audience: 'Locals and visitors looking for a relaxed, delicious meal',
+    goal: 'Book a table or order a meal',
+    summary: (w) => `${w} serves honest, seasonal food made from scratch in a warm, welcoming room.`,
+    features: ['A seasonal menu cooked from scratch', 'Easy table booking', 'Catering for groups and events'],
+    display: SERIF,
+  },
+  blog: {
+    eyebrow: 'Stories, notes and ideas',
+    h1: () => 'Writing that is <em>worth your time</em>',
+    cta: 'Read the latest',
+    second: 'About the author',
+    audience: 'Curious readers who like clear, honest writing on a topic they care about',
+    goal: 'Read the latest posts and come back for more',
+    summary: (w) => `${w} is a blog of short, honest posts, written to be read in a few minutes.`,
+    features: ['New posts every week', 'Short, clear writing', 'Easy to read on any phone'],
+    display: SERIF,
+  },
+  portfolio: {
+    eyebrow: 'Selected work, open for projects',
+    h1: () => 'Work that <em>speaks first</em>',
+    cta: 'Start a project',
+    second: 'See the work',
+    audience: 'Clients and studios looking for a creative they can trust',
+    goal: 'See the work and start a project together',
+    summary: (w) => `${w} is a portfolio of selected projects, with a clear way to work together.`,
+    features: [
+      'A curated grid of recent projects',
+      'A clear way to start a project',
+      'Fast and easy to browse',
+    ],
+    display: SANS,
+  },
+  shop: {
+    eyebrow: 'New this season',
+    h1: () => 'Things you will <em>love to own</em>',
+    cta: 'Shop now',
+    second: 'Browse the shop',
+    audience: 'Shoppers who want well-made products and a smooth, trustworthy checkout',
+    goal: 'Find something they love and order it',
+    summary: (w) =>
+      `${w} is an online shop with a small, carefully chosen range, fast delivery and easy returns.`,
+    features: ['A carefully chosen range', 'Clear prices and fast delivery', 'Easy returns'],
+    display: SANS,
+  },
+  wellness: {
+    eyebrow: 'Slow down, feel better',
+    h1: () => 'Space to <em>breathe and reset</em>',
+    cta: 'Book a class',
+    second: 'See the classes',
+    audience: 'People who want to feel stronger and calmer, from first-timers to regulars',
+    goal: 'Book a first class or visit',
+    summary: (w) => `${w} is a calm, welcoming studio with classes and care for every level.`,
+    features: ['Classes for every level', 'Friendly, experienced teachers', 'Easy online booking'],
+    display: ROUND,
+  },
+  tech: {
+    eyebrow: 'Built to save you time',
+    h1: () => 'Do more with <em>less effort</em>',
+    cta: 'Get started',
+    second: 'See what it does',
+    audience: 'Busy teams and individuals who want a simple tool that just works',
+    goal: 'Try it and get set up in minutes',
+    summary: (w) => `${w} is a simple, fast software tool that takes the busywork off your plate.`,
+    features: ['Set up in minutes', 'Works the way you already work', 'Friendly human support'],
+    display: SANS,
+  },
+  general: {
+    eyebrow: 'Made with care',
+    h1: (n) => `${n}, <em>made simple</em>`,
+    cta: 'Get in touch',
+    second: 'Learn more',
+    audience: 'People who are new to it and want a quick, clear answer on their phone or laptop',
+    goal: 'Get in touch or place an order',
+    summary: (w) =>
+      `A modern website for ${w.toLowerCase()} that explains what you offer and makes it easy to get in touch.`,
+    features: [
+      'See what you offer at a glance',
+      'Send a message or place a request',
+      'Read honest reviews from others',
+    ],
+    display: SANS,
+  },
+};
+
 function baseBrief(kind: 'website' | 'mobile', request: string): SampleBrief {
   const text = request.trim().replace(/\s+/g, ' ');
   const called =
@@ -222,17 +512,54 @@ function baseBrief(kind: 'website' | 'mobile', request: string): SampleBrief {
     /\b(?:for|about)\s+(?:my |our |a |an |the )?([a-z0-9' -]{3,32}?)(?:\s+(?:with|that|where|and|so)\b|[,.]|$)/i.exec(
       text,
     )?.[1];
-  const base = called ?? (forWhat ? title(forWhat.trim()) : 'My Project');
+  const arch = kind === 'mobile' ? 'general' : archetypeOf(text);
+  const typed = /\b([a-z][a-z' -]{2,22}?)\s+(?:web\s?site|site|blog|portfolio|shop|store)\b/i
+    .exec(text)?.[1]
+    ?.split(/\s+/)
+    .filter(
+      (w) =>
+        !/^(?:a|an|the|my|our|me|new|online|simple|modern|nice|good|create|make|build|design|need|want|please|i|for|and)$/i.test(
+          w,
+        ),
+    )
+    .join(' ');
+  const LABEL: Record<string, string> = {
+    bakery: 'My Bakery',
+    restaurant: 'My Restaurant',
+    blog: 'My Blog',
+    portfolio: 'My Portfolio',
+    shop: 'My Shop',
+    wellness: 'My Studio',
+    tech: 'My Product',
+    general: 'My Project',
+  };
+  const guess = forWhat ? title(forWhat.trim()) : typed && typed.length > 2 ? title(typed) : LABEL[arch]!;
+  const base = called ?? guess;
   const name = (called ? base : kind === 'mobile' ? `${base} App` : base).slice(0, 60);
-  const pal = PALETTES.find((p) => p.match.test(text)) ?? DEFAULT_PALETTE;
+  const PAL: Partial<Record<string, number>> = { restaurant: 3, blog: 4, shop: 5 };
+  const pal =
+    kind === 'mobile'
+      ? (PALETTES.find((p) => p.match.test(text)) ?? DEFAULT_PALETTE)
+      : arch === 'bakery'
+        ? PALETTES[0]!
+        : arch === 'wellness'
+          ? PALETTES[1]!
+          : arch === 'portfolio'
+            ? PALETTES[2]!
+            : arch === 'tech' || arch === 'general'
+              ? (PALETTES.find((p) => p.match.test(text)) ?? DEFAULT_PALETTE)
+              : PALETTES[PAL[arch]!]!;
   const phone = kind === 'mobile';
+  const ac = ARCH_COPY[arch];
   return {
     name,
     summary: phone
       ? `A simple, good-looking phone app for ${base.toLowerCase()}, so people can do what they came for in a few taps.`
-      : `A modern website for ${base.toLowerCase()} that explains what you offer and makes it easy to get in touch or order.`,
-    audience: 'People who are new to it and want a quick, clear answer on their phone or laptop',
-    goal: phone ? 'Open the app every day and finish the main task' : 'Get in touch or place an order',
+      : ac.summary(called ?? base),
+    audience: phone
+      ? 'People who are new to it and want a quick, clear answer on their phone or laptop'
+      : ac.audience,
+    goal: phone ? 'Open the app every day and finish the main task' : ac.goal,
     pages: phone
       ? [
           { name: 'Welcome', what: 'A friendly start screen with one big button' },
@@ -240,19 +567,10 @@ function baseBrief(kind: 'website' | 'mobile', request: string): SampleBrief {
           { name: 'Browse', what: 'A list of everything, with search' },
           { name: 'Profile', what: 'Settings and personal details' },
         ]
-      : [
-          { name: 'Home', what: 'A welcoming headline, a short promise and one clear button' },
-          { name: 'What we offer', what: 'The main things people can get, as simple cards' },
-          { name: 'How it works', what: 'Three easy steps from hello to done' },
-          { name: 'Contact', what: 'A short form and the details to reach you' },
-        ],
+      : ARCH_PAGES[arch].map(([name, what]) => ({ name, what })),
     features: phone
       ? ['See today at a glance', 'Add something new in two taps', 'Find anything with search']
-      : [
-          'See what you offer at a glance',
-          'Send a message or place a request',
-          'Read honest reviews from others',
-        ],
+      : ac.features,
     look: {
       mood: pal.mood,
       colors: pal.colors.map(([n, hex]) => ({ name: n, hex })),
@@ -287,6 +605,7 @@ interface Parsed {
   features: string[];
   colors: string[];
   request: string;
+  kind?: string;
 }
 
 function parsePrompt(user: string): Parsed {
@@ -344,65 +663,323 @@ const ICONS = [
 const icon = (i: number) =>
   `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[i % ICONS.length]}</svg>`;
 
+/* ── The website: one section per page in the plan, nothing more ────────────── */
+
+type PageKind =
+  | 'about'
+  | 'contact'
+  | 'menu'
+  | 'pricing'
+  | 'gallery'
+  | 'posts'
+  | 'shop'
+  | 'steps'
+  | 'faq'
+  | 'reviews'
+  | 'services'
+  | 'generic';
+const PAGE_KINDS: [PageKind, RegExp][] = [
+  ['contact', /contact|get in touch|reach|book|reserv|visit us|find us/i],
+  ['about', /about|story|team|who we are|our/i],
+  ['menu', /menu|classes|schedule|timetable/i],
+  ['pricing', /pric|plans?|rates?|packages?/i],
+  ['gallery', /gallery|work|portfolio|projects?|case stud/i],
+  ['posts', /blog|posts?|articles?|news|journal|stories|writing/i],
+  ['shop', /shop|products?|store|collection|catalog/i],
+  ['steps', /how it works|process|steps|how we/i],
+  ['faq', /faq|questions/i],
+  ['reviews', /review|testimonial|love|customers?/i],
+  ['services', /services?|offer|features?|what we|solutions?/i],
+];
+const kindOfPage = (name: string): PageKind => PAGE_KINDS.find(([, re]) => re.test(name))?.[0] ?? 'generic';
+const slugOf = (name: string) =>
+  name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '') || 'page';
+
+type Row = [string, string, string];
+const MENU: Partial<Record<Arch, Row[]>> = {
+  bakery: [
+    ['Sourdough loaf', 'Slow-risen, crackly crust, soft inside', '$7'],
+    ['Butter croissant', 'Flaky, golden and still warm at 8am', '$3.50'],
+    ['Chocolate babka', 'Dark chocolate and a pinch of sea salt', '$9'],
+    ['Seasonal fruit tart', 'Whatever is ripe this week', '$6.50'],
+    ['Cinnamon roll', 'Soft, sticky and big enough to share', '$4.50'],
+    ['Celebration cake', 'Made to order, serves 8 to 12', '$42'],
+  ],
+  restaurant: [
+    ['Burrata and tomatoes', 'Basil oil, grilled bread', '$12'],
+    ['Wood-fired margherita', 'San Marzano, mozzarella, basil', '$14'],
+    ['Slow-braised short rib', 'Creamy polenta, red wine jus', '$26'],
+    ['Catch of the day', 'Lemon butter, seasonal greens', '$24'],
+    ['Wild mushroom risotto', 'Parmesan, thyme, truffle oil', '$19'],
+    ['Warm chocolate fondant', 'Vanilla ice cream', '$9'],
+  ],
+  wellness: [
+    ['Morning flow', 'Gentle, strengthening, every day at 7:00', '$18'],
+    ['Lunchtime reset', '30 minutes to breathe and stretch, 12:30', '$12'],
+    ['Strength and mobility', 'Tue and Thu at 18:30, all levels', '$20'],
+    ['Evening unwind', 'Slow and restorative, Fridays at 19:00', '$18'],
+    ['Beginner’s course', 'Four weeks, small group', '$60'],
+    ['Private session', 'One to one, your pace', '$55'],
+  ],
+};
+const PRODUCTS: Row[] = [
+  ['Everyday tote', 'Heavy canvas, inside pocket', '$38'],
+  ['Ceramic mug', 'Hand-glazed, holds 350ml', '$24'],
+  ['Linen shirt', 'Relaxed fit, washed soft', '$72'],
+  ['Notebook set', 'Three lay-flat notebooks', '$18'],
+  ['Soy candle', 'Cedar and orange, 40-hour burn', '$28'],
+  ['Wool throw', 'Warm, light, made to last', '$95'],
+];
+const POSTS: [string, string, string, string][] = [
+  [
+    'Five small habits that made me a calmer writer',
+    'What actually changed when I stopped chasing big resolutions.',
+    'Nov 28',
+    '5 min',
+  ],
+  [
+    'Why I keep a notebook for ideas I will never use',
+    'A short defence of messy, unfinished thoughts.',
+    'Nov 14',
+    '4 min',
+  ],
+  [
+    'The simplest way to start something new',
+    'Make it small, make it today, tell one person.',
+    'Oct 30',
+    '3 min',
+  ],
+  ['What I read this month', 'Four books, two essays and one surprise.', 'Oct 12', '6 min'],
+];
+const WORKS: [string, string][] = [
+  ['Nordlys brand identity', 'Branding'],
+  ['Harbour & Co. website', 'Web design'],
+  ['Field notes, a photo series', 'Photography'],
+  ['Lumen app screens', 'Product'],
+  ['Atlas poster set', 'Print'],
+  ['Wren packaging', 'Packaging'],
+];
+const PLANS: [string, string, string, string[]][] = [
+  ['Starter', '$0', 'For trying it out', ['One project', 'Community help']],
+  [
+    'Pro',
+    '$12',
+    'For people who use it every day',
+    ['Unlimited projects', 'Priority help', 'Custom colours'],
+  ],
+  ['Team', '$29', 'For small teams', ['Everything in Pro', 'Shared workspace', 'Admin controls']],
+];
+const REVIEWS: [string, string][] = [
+  ['“Exactly what I hoped for, and so easy to use.”', 'Amira K.'],
+  ['“Friendly, quick and a joy from start to finish.”', 'Daniel R.'],
+  ['“I tell everyone about it. Highly recommended.”', 'Sofia M.'],
+];
+const FAQS: [string, string][] = [
+  [
+    'How do I get started?',
+    'Send us a short message from the contact section and we will reply the same day.',
+  ],
+  [
+    'How long does it take?',
+    'Most requests are done within a few days, and we will tell you the date up front.',
+  ],
+  ['Can I change my mind later?', 'Yes. Tell us what you would like different and we will update it.'],
+];
+
 function website(p: Parsed): string {
   const t = tokens(p.colors);
-  const pages = (p.pages.length ? p.pages : ['Home', 'What we offer', 'How it works', 'Contact']).slice(0, 5);
-  const features = (
-    p.features.length ? p.features : ['Easy to use', 'Made with care', 'Friendly help']
-  ).slice(0, 6);
-  const last = pages.length - 1;
-  const idOf = (j: number) => (j === last && j >= 3 ? 'contact' : `s${j}`);
-  const nav = pages
-    .map((n, j) => [n, j] as const)
-    .filter(([n]) => !/^home$/i.test(n))
-    .map(([n, j]) => `<a href="#${idOf(j)}">${esc(n)}</a>`)
-    .join('');
-  const cards = features
-    .map(
-      (f, i) =>
-        `<article class="card reveal" style="--d:${i * 70}ms"><span class="ic">${icon(i)}</span><h3>${esc(f.split(/[.,;]/)[0]!.slice(0, 48))}</h3><p>${esc(f)}. Written with care so it is simple to understand and pleasant to use.</p></article>`,
-    )
-    .join('');
-  const extras = pages
-    .map((n, j) => [n, j] as const)
-    .filter(([, j]) => j >= 3 && j < last)
-    .map(
-      ([n, j]) =>
-        `<section id="s${j}"><div class="wrap"><h2 class="reveal">${esc(n)}</h2><p class="sub reveal">${esc(p.summary)}</p><div class="grid">${cards}</div></div></section>`,
-    )
-    .join('\n');
-  const css = `:root{--bg:${t.bg};--brand:${t.brand};--accent:${t.accent};--text:${t.text};--muted:${t.muted};--surface:${t.surface};--line:${t.line};--on-brand:${t.onBrand};--radius:18px;--shadow:0 1px 2px rgba(0,0,0,.06),0 12px 32px -12px rgba(0,0,0,.25)}
+  const arch = (p.kind as Arch | undefined) ?? archetypeOf(`${p.request} ${p.name} ${p.summary}`);
+  const copy = ARCH_COPY[arch];
+  const pages = (p.pages.length ? p.pages : ARCH_PAGES[arch].map(([n]) => n)).slice(0, 8);
+  const rest = pages.filter((n) => !/^home$/i.test(n));
+  const contact = rest.find((n) => kindOfPage(n) === 'contact');
+  const idOf = (n: string) => (n === contact ? 'contact' : slugOf(n));
+  const first = rest.find((n) => n !== contact);
+  const target = contact ? '#contact' : first ? `#${idOf(first)}` : '#top';
+  const second = first ? `#${idOf(first)}` : '#top';
+  const nav = rest.map((n) => `<a href="#${idOf(n)}">${esc(n)}</a>`).join('');
+  const cta = label(copy.cta, 24);
+
+  const sec = (n: string, i: number, inner: string, lead = '') =>
+    `<section id="${idOf(n)}"${i % 2 ? ' class="alt"' : ''}><div class="wrap"><h2 class="reveal">${esc(n)}</h2>${lead ? `<p class="sub reveal">${esc(lead)}</p>` : ''}${inner}</div></section>`;
+  const rows = (items: Row[], money = true) =>
+    `<div class="rows">${items
+      .map(
+        ([a, b, c], i) =>
+          `<div class="row reveal" style="--d:${i * 50}ms"><div><b>${esc(a)}</b><span>${esc(b)}</span></div>${money ? `<i></i><em>${esc(c)}</em>` : ''}</div>`,
+      )
+      .join('')}</div>`;
+  const cards = (items: string[]) =>
+    `<div class="grid">${items
+      .map(
+        (f, i) =>
+          `<article class="card reveal" style="--d:${i * 70}ms"><span class="ic">${icon(i)}</span><h3>${esc(f.split(/[.,;]/)[0]!.slice(0, 48))}</h3><p>${esc(f)}. ${esc(p.name)} keeps it simple, friendly and done well.</p></article>`,
+      )
+      .join('')}</div>`;
+
+  const body = (n: string, i: number): string => {
+    switch (kindOfPage(n)) {
+      case 'menu': {
+        const data = MENU[arch] ?? MENU.bakery!;
+        return sec(n, i, rows(data), 'Made fresh, priced fairly. Ask us about anything you do not see.');
+      }
+      case 'shop':
+        return sec(
+          n,
+          i,
+          `<div class="grid">${PRODUCTS.map(
+            ([a, b, c], k) =>
+              `<article class="prod reveal" style="--d:${k * 60}ms"><div class="pic" style="--h:${k * 47}deg"></div><div class="pmeta"><b>${esc(a)}</b><span>${esc(b)}</span></div><div class="buy"><em>${esc(c)}</em><button class="btn ghost add" type="button">Add</button></div></article>`,
+          ).join('')}</div><p class="cart reveal"><span id="cartn">0</span> in your basket</p>`,
+          'A small range, chosen with care.',
+        );
+      case 'posts':
+        return sec(
+          n,
+          i,
+          `<div class="posts">${POSTS.map(
+            ([a, b, c, d], k) =>
+              `<article class="post reveal" style="--d:${k * 60}ms"><small>${esc(c)} · ${esc(d)} read</small><h3>${esc(a)}</h3><p>${esc(b)}</p><a href="#contact" class="more">Keep reading →</a></article>`,
+          ).join('')}</div>`,
+          'The newest writing, in plain words.',
+        );
+      case 'gallery':
+        return sec(
+          n,
+          i,
+          `<div class="mosaic">${WORKS.map(
+            ([a, b], k) =>
+              `<figure class="tile reveal k${k}" style="--d:${k * 60}ms;--h:${k * 53}deg"><figcaption><small>${esc(b)}</small><b>${esc(a)}</b></figcaption></figure>`,
+          ).join('')}</div>`,
+          'A few recent projects.',
+        );
+      case 'pricing':
+        return sec(
+          n,
+          i,
+          `<div class="grid">${PLANS.map(
+            ([a, b, c, d], k) =>
+              `<article class="card plan reveal${k === 1 ? ' pop' : ''}" style="--d:${k * 70}ms"><h3>${esc(a)}</h3><p class="price"><b>${esc(b)}</b>/month</p><p>${esc(c)}</p><ul>${d.map((x) => `<li>${esc(x)}</li>`).join('')}</ul><a class="btn ${k === 1 ? 'primary' : 'ghost'}" href="${target}">Choose ${esc(a)}</a></article>`,
+          ).join('')}</div>`,
+          'Simple plans. Change or cancel any time.',
+        );
+      case 'services':
+        return sec(
+          n,
+          i,
+          cards(p.features.length ? p.features.slice(0, 6) : copy.features),
+          'What you can count on.',
+        );
+      case 'steps':
+        return sec(
+          n,
+          i,
+          `<div class="steps">${[
+            'Say hello|Tell us what you need in a sentence or two.',
+            'We get to work|We do the hard part and keep you in the loop.',
+            'Enjoy the result|Simple, beautiful and ready to use.',
+          ]
+            .map((x, k) => {
+              const [h, d] = x.split('|');
+              return `<div class="step reveal" style="--d:${k * 90}ms"><h3>${h}</h3><p>${d}</p></div>`;
+            })
+            .join('')}</div>`,
+        );
+      case 'faq':
+        return sec(
+          n,
+          i,
+          `<div class="faq">${FAQS.map(([q, a]) => `<details class="reveal"><summary>${esc(q)}</summary><p>${esc(a)}</p></details>`).join('')}</div>`,
+        );
+      case 'reviews':
+        return sec(
+          n,
+          i,
+          `<div class="grid">${REVIEWS.map(([q, a], k) => `<figure class="card quote reveal" style="--d:${k * 70}ms"><blockquote>${esc(q)}</blockquote><figcaption>${esc(a)}</figcaption></figure>`).join('')}</div>`,
+        );
+      case 'about':
+        return sec(
+          n,
+          i,
+          `<div class="about"><div class="reveal"><p class="big">${esc(p.summary)}</p><p class="sub">${esc(copy.audience)}.</p></div><ul class="facts reveal">${(p
+            .features.length
+            ? p.features
+            : copy.features
+          )
+            .slice(0, 3)
+            .map((f) => `<li>${esc(f)}</li>`)
+            .join('')}</ul></div>`,
+        );
+      case 'contact':
+        return `<section id="contact"${i % 2 ? ' class="alt"' : ''}><div class="wrap"><h2 class="reveal">${esc(n)}</h2><p class="sub reveal">${esc(copy.goal)}. Write a few words and we will get back to you.</p><div class="contact"><form class="reveal"><label>Your name<input name="name" required autocomplete="name"></label><label>Email<input name="email" type="email" required autocomplete="email"></label><label>Message<textarea name="message" rows="4" required></textarea></label><button class="btn primary" type="submit">Send message</button></form><div class="ok" role="status"><b>Thank you!</b> Your message is on its way. We usually reply the same day.</div><ul class="details reveal"><li><b>Email</b>hello@example.com</li><li><b>Phone</b>+1 555 010 0199</li><li><b>Hours</b>Mon–Sat, 8:00–18:00</li></ul></div></div></section>`;
+      default:
+        return sec(n, i, cards(p.features.length ? p.features.slice(0, 6) : copy.features), p.summary);
+    }
+  };
+  const sections = rest.map((n, i) => body(n, i)).join('\n');
+
+  const visual = (() => {
+    switch (arch) {
+      case 'bakery':
+      case 'restaurant': {
+        const m = (MENU[arch] ?? MENU.bakery!).slice(0, 3);
+        return `<div class="glass a"><b>${arch === 'bakery' ? 'Today’s bakes' : 'Tonight'}</b><span>Fresh and ready</span><div class="mini">${m.map(([a, , c]) => `<p><span>${esc(a)}</span><em>${esc(c)}</em></p>`).join('')}</div></div><div class="glass b"><b>Open</b><span>Every day, 8 to 6</span></div><div class="glass c round">🥐</div>`;
+      }
+      case 'blog':
+        return `<div class="glass a stack"><small>Newest</small><b>${esc(POSTS[0]![0])}</b><span>${esc(POSTS[0]![2])} read</span></div><div class="glass b"><b>${esc(POSTS[1]![0].slice(0, 28))}…</b></div><div class="glass c"><b>New every week</b></div>`;
+      case 'portfolio':
+        return `<div class="glass a mosaic-mini">${[0, 1, 2, 3].map((k) => `<i style="--h:${k * 60}deg"></i>`).join('')}</div><div class="glass b"><b>Selected work</b><span>2021 – now</span></div>`;
+      case 'shop':
+        return `<div class="glass a"><b>${esc(PRODUCTS[0]![0])}</b><span>${esc(PRODUCTS[0]![1])}</span><div class="pic" style="--h:10deg;height:110px;margin-top:14px"></div></div><div class="glass b"><b>${esc(PRODUCTS[1]![2])}</b><span>Free delivery</span></div><div class="glass c"><b>New in</b></div>`;
+      case 'wellness':
+        return `<div class="glass a rings"><i></i><i></i><i></i></div><div class="glass b"><b>Next class</b><span>Today, 18:30</span></div>`;
+      default:
+        return `<div class="glass a"><b>This week</b><span>Everything in one calm place</span><div class="bars"><i style="height:38%"></i><i style="height:62%"></i><i style="height:48%"></i><i style="height:80%"></i><i style="height:66%"></i><i style="height:94%"></i></div></div><div class="glass b"><b>New</b><span>Fresh and ready for you</span></div><div class="glass c"><b>Loved</b><span>By people like you</span></div>`;
+    }
+  })();
+  const centered = arch === 'blog';
+
+  const css = `:root{--bg:${t.bg};--brand:${t.brand};--accent:${t.accent};--text:${t.text};--muted:${t.muted};--surface:${t.surface};--line:${t.line};--on-brand:${t.onBrand};--radius:18px;--display:${copy.display};--shadow:0 1px 2px rgba(0,0,0,.06),0 12px 32px -12px rgba(0,0,0,.25)}
 *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--bg);color:var(--text);font:1.0625rem/1.6 system-ui,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
 ::selection{background:var(--brand);color:var(--on-brand)}a{color:inherit;text-decoration:none}
 .wrap{width:min(1120px,100% - 40px);margin-inline:auto}
 header{position:sticky;top:0;z-index:20;backdrop-filter:blur(14px);background:color-mix(in srgb,var(--bg) 78%,transparent);border-bottom:1px solid transparent;transition:border-color .25s,box-shadow .25s}
 header.scrolled{border-color:var(--line);box-shadow:0 8px 24px -16px rgba(0,0,0,.35)}
 .bar{display:flex;align-items:center;justify-content:space-between;height:68px;gap:16px}
-.logo{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:-.01em}
+.logo{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:-.01em;font-family:var(--display)}
 .mark{width:30px;height:30px;border-radius:10px;background:linear-gradient(135deg,var(--brand),var(--accent))}
-nav{display:flex;gap:26px;color:var(--muted);font-size:.95rem}nav a:hover{color:var(--text)}
+nav{display:flex;gap:26px;color:var(--muted);font-size:.95rem;margin-left:auto;margin-right:12px}nav a:hover{color:var(--text)}
 .btn{display:inline-flex;align-items:center;gap:8px;height:48px;padding:0 24px;border-radius:999px;border:1px solid transparent;font:600 1rem inherit;cursor:pointer;transition:transform .15s,box-shadow .2s,background .2s}
 .btn.primary{background:linear-gradient(135deg,var(--brand),color-mix(in srgb,var(--brand) 70%,var(--accent)));color:var(--on-brand);box-shadow:0 10px 24px -10px var(--brand)}
 .btn.primary:hover{transform:translateY(-2px);box-shadow:0 16px 30px -10px var(--brand)}
 .btn.ghost{border-color:var(--line);background:var(--surface);color:var(--text)}.btn.ghost:hover{transform:translateY(-2px)}
-.btn:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid color-mix(in srgb,var(--brand) 55%,transparent);outline-offset:3px}
+.btn:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-visible{outline:3px solid color-mix(in srgb,var(--brand) 55%,transparent);outline-offset:3px}
 .menu{display:none;background:none;border:1px solid var(--line);border-radius:12px;width:44px;height:44px;color:var(--text);cursor:pointer}
 .hero{position:relative;overflow:hidden;padding:clamp(56px,9vw,120px) 0 clamp(64px,9vw,120px)}
 .hero:before,.hero:after{content:"";position:absolute;border-radius:50%;filter:blur(70px);opacity:.5;z-index:0}
 .hero:before{width:420px;height:420px;background:var(--brand);top:-120px;right:-80px}.hero:after{width:340px;height:340px;background:var(--accent);bottom:-140px;left:-80px;opacity:.35}
 .hero .wrap{position:relative;z-index:1;display:grid;grid-template-columns:1.1fr .9fr;gap:48px;align-items:center}
+.hero.center .wrap{grid-template-columns:1fr;text-align:center;justify-items:center}.hero.center .lead{margin-inline:auto}.hero.center .cta{justify-content:center}
 .eyebrow{display:inline-block;padding:6px 14px;border-radius:999px;background:var(--surface);border:1px solid var(--line);font-size:.85rem;color:var(--muted);margin-bottom:20px}
+h1,h2,h3{font-family:var(--display)}
 h1{font-size:clamp(2.4rem,5.4vw + 1rem,4.4rem);line-height:1.04;letter-spacing:-.025em;margin:0 0 20px}
 h1 em{font-style:normal;background:linear-gradient(120deg,var(--brand),var(--accent));-webkit-background-clip:text;background-clip:text;color:transparent}
 .lead{color:var(--muted);font-size:clamp(1.05rem,1vw + .9rem,1.3rem);max-width:34rem;margin:0 0 30px}
 .cta{display:flex;flex-wrap:wrap;gap:12px}
-.stats{display:flex;gap:32px;margin-top:40px;color:var(--muted);font-size:.9rem}.stats b{display:block;color:var(--text);font-size:1.6rem;letter-spacing:-.02em}
 .visual{position:relative;aspect-ratio:1/1;max-width:460px;width:100%;justify-self:end}
 .glass{position:absolute;border-radius:24px;background:var(--surface);border:1px solid var(--line);box-shadow:var(--shadow);backdrop-filter:blur(8px);padding:20px}
 .glass.a{inset:8% 14% 22% 0;background:linear-gradient(160deg,color-mix(in srgb,var(--brand) 24%,var(--surface)),var(--surface))}
 .glass.b{right:0;bottom:6%;width:56%;animation:float 6s ease-in-out infinite}.glass.c{left:6%;bottom:0;width:42%;animation:float 7s ease-in-out -2s infinite}
-.glass b{display:block;font-size:1.1rem}.glass span{color:var(--muted);font-size:.85rem}
+.glass.c.round{width:84px;height:84px;display:grid;place-items:center;font-size:2.2rem;padding:0;border-radius:50%}
+.glass b{display:block;font-size:1.05rem}.glass span{color:var(--muted);font-size:.85rem}.glass small{color:var(--muted);text-transform:uppercase;letter-spacing:.08em;font-size:.7rem}
+.mini{margin-top:16px;display:grid;gap:10px}.mini p{display:flex;justify-content:space-between;gap:10px;margin:0;border-bottom:1px dashed var(--line);padding-bottom:8px}.mini em{font-style:normal;font-weight:700;color:var(--brand)}
 .bars{display:flex;align-items:flex-end;gap:8px;height:110px;margin-top:18px}.bars i{flex:1;border-radius:8px 8px 4px 4px;background:linear-gradient(var(--accent),var(--brand));opacity:.9}
+.mosaic-mini{display:grid;grid-template-columns:1fr 1fr;gap:10px}.mosaic-mini i{border-radius:14px;background:linear-gradient(135deg,hsl(calc(var(--h) + 10) 70% 62%),var(--brand))}
+.rings{display:grid;place-items:center}.rings i{position:absolute;border-radius:50%;border:2px solid var(--brand);opacity:.5}.rings i:nth-child(1){inset:18%}.rings i:nth-child(2){inset:34%;opacity:.7}.rings i:nth-child(3){inset:46%;background:var(--accent);border:0}
+.pic{border-radius:14px;aspect-ratio:4/3;background:linear-gradient(135deg,hsl(calc(var(--h) + 20) 65% 70%),color-mix(in srgb,var(--brand) 60%,var(--accent)))}
 @keyframes float{50%{transform:translateY(-10px)}}
 section{padding:clamp(56px,8vw,104px) 0;scroll-margin-top:72px}section.alt{background:color-mix(in srgb,var(--surface) 70%,transparent)}
 h2{font-size:clamp(1.8rem,2.6vw + 1rem,2.8rem);letter-spacing:-.02em;line-height:1.1;margin:0 0 14px}.sub{color:var(--muted);max-width:40rem;margin:0 0 44px}
@@ -410,16 +987,28 @@ h2{font-size:clamp(1.8rem,2.6vw + 1rem,2.8rem);letter-spacing:-.02em;line-height
 .card{padding:26px;border-radius:var(--radius);background:var(--surface);border:1px solid var(--line);box-shadow:var(--shadow);transition:transform .2s,box-shadow .2s}
 .card:hover{transform:translateY(-4px)}.card h3{margin:16px 0 8px;font-size:1.15rem}.card p{margin:0;color:var(--muted);font-size:.98rem}
 .ic{display:grid;place-items:center;width:46px;height:46px;border-radius:14px;background:color-mix(in srgb,var(--brand) 16%,transparent);color:var(--brand)}
+.rows{display:grid;gap:4px;max-width:760px}.row{display:flex;align-items:baseline;gap:12px;padding:16px 0;border-bottom:1px solid var(--line)}.row div{flex:none;max-width:70%}.row b{display:block;font:600 1.15rem var(--display)}.row span{color:var(--muted);font-size:.95rem}.row i{flex:1;border-bottom:2px dotted var(--line);transform:translateY(-4px)}.row em{font-style:normal;font-weight:700;color:var(--brand);font-size:1.1rem}
+.prod{display:grid;gap:12px;padding:16px;border-radius:var(--radius);background:var(--surface);border:1px solid var(--line);box-shadow:var(--shadow)}.pmeta b{display:block}.pmeta span{color:var(--muted);font-size:.92rem}.buy{display:flex;align-items:center;justify-content:space-between}.buy em{font-style:normal;font-weight:700}.buy .btn{height:38px;padding:0 16px}
+.cart{margin-top:24px;color:var(--muted)}.cart span{font-weight:700;color:var(--brand)}
+.posts{display:grid;gap:0;max-width:760px}.post{padding:26px 0;border-bottom:1px solid var(--line)}.post small{color:var(--muted)}.post h3{font-size:1.5rem;line-height:1.2;margin:6px 0 8px}.post p{margin:0 0 10px;color:var(--muted)}.more{color:var(--brand);font-weight:600}
+.mosaic{display:grid;grid-template-columns:repeat(3,1fr);grid-auto-rows:190px;gap:14px}.tile{margin:0;border-radius:var(--radius);position:relative;overflow:hidden;background:linear-gradient(135deg,hsl(calc(var(--h) + 10) 70% 60%),color-mix(in srgb,var(--brand) 70%,var(--accent)));transition:transform .25s}
+.tile:hover{transform:scale(1.02)}.tile.k0,.tile.k3{grid-row:span 2}.tile.k4{grid-column:span 2}
+.tile figcaption{position:absolute;inset:auto 0 0 0;padding:14px 16px;background:linear-gradient(transparent,rgba(0,0,0,.55));color:#fff}.tile small{display:block;opacity:.8;text-transform:uppercase;letter-spacing:.08em;font-size:.7rem}
+.plan .price{margin:6px 0 4px;color:var(--text)}.plan .price b{font-size:2.2rem;letter-spacing:-.02em}.plan ul{padding:0 0 0 18px;margin:12px 0 20px;color:var(--muted)}.plan.pop{border-color:var(--brand);box-shadow:0 20px 40px -20px var(--brand)}
+.quote blockquote{margin:0 0 14px;font:1.15rem/1.5 var(--display)}.quote figcaption{color:var(--muted);font-size:.92rem}
+.about{display:grid;grid-template-columns:1.2fr .8fr;gap:48px;align-items:start}.big{font:clamp(1.3rem,1.6vw + 1rem,1.9rem)/1.35 var(--display);margin:0 0 16px}.about .sub{margin:0}
+.facts{list-style:none;margin:0;padding:0;display:grid;gap:12px}.facts li{padding:16px 18px;border-radius:14px;border:1px solid var(--line);background:var(--surface)}
 .steps{counter-reset:s;display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:20px}
 .step{counter-increment:s;padding:26px;border-radius:var(--radius);border:1px dashed var(--line)}.step:before{content:counter(s);display:grid;place-items:center;width:38px;height:38px;border-radius:50%;background:var(--brand);color:var(--on-brand);font-weight:700;margin-bottom:14px}.step h3{margin:0 0 6px}.step p{margin:0;color:var(--muted)}
-.band{border-radius:28px;padding:clamp(32px,5vw,64px);background:linear-gradient(135deg,var(--brand),color-mix(in srgb,var(--brand) 55%,var(--accent)));color:var(--on-brand);text-align:center;box-shadow:var(--shadow)}.band h2{margin-bottom:10px}.band p{margin:0 auto 26px;max-width:34rem;opacity:.9}
-.band .btn{background:var(--on-brand);color:var(--brand)}
+.faq{max-width:720px;display:grid;gap:10px}.faq details{border:1px solid var(--line);border-radius:14px;padding:16px 18px;background:var(--surface)}.faq summary{cursor:pointer;font-weight:600}.faq p{margin:10px 0 0;color:var(--muted)}
+.contact{display:grid;grid-template-columns:1fr 1fr;gap:48px;align-items:start}
 form{display:grid;gap:14px;max-width:520px}label{display:grid;gap:6px;font-size:.92rem;color:var(--muted)}
 input,textarea{font:inherit;color:var(--text);padding:14px 16px;border-radius:14px;border:1px solid var(--line);background:var(--surface)}
+.details{list-style:none;margin:0;padding:0;display:grid;gap:16px}.details li{padding:16px 18px;border-radius:14px;border:1px solid var(--line);background:var(--surface)}.details b{display:block;color:var(--muted);font-size:.8rem;text-transform:uppercase;letter-spacing:.08em;margin-bottom:2px}
 .ok{display:none;padding:18px 20px;border-radius:16px;background:color-mix(in srgb,var(--accent) 20%,var(--surface));border:1px solid var(--line)}
 footer{padding:36px 0;color:var(--muted);font-size:.92rem;border-top:1px solid var(--line)}.foot{display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px}
 .reveal{opacity:0;transform:translateY(18px);transition:opacity .6s ease var(--d,0ms),transform .6s ease var(--d,0ms)}.reveal.in{opacity:1;transform:none}
-@media(max-width:860px){.hero .wrap{grid-template-columns:1fr}.visual{justify-self:center;max-width:360px}nav{display:none;position:absolute;top:68px;left:0;right:0;flex-direction:column;gap:0;background:var(--bg);border-bottom:1px solid var(--line);padding:8px 20px}nav.open{display:flex}nav a{padding:14px 0}.menu{display:grid;place-items:center}header .btn.primary{display:none}}
+@media(max-width:860px){.hero .wrap,.about,.contact{grid-template-columns:1fr}.visual{justify-self:center;max-width:360px}.mosaic{grid-template-columns:1fr 1fr}.tile.k4{grid-column:auto}nav{display:none;position:absolute;top:68px;left:0;right:0;flex-direction:column;gap:0;background:var(--bg);border-bottom:1px solid var(--line);padding:8px 20px;margin:0}nav.open{display:flex}nav a{padding:14px 0}.menu{display:grid;place-items:center}header .btn.primary{display:none}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.reveal{opacity:1;transform:none}html{scroll-behavior:auto}}
 `;
   const js = `const header=document.querySelector('header');
@@ -429,20 +1018,18 @@ nav.addEventListener('click',e=>{if(e.target.tagName==='A')nav.classList.remove(
 const io=new IntersectionObserver(es=>es.forEach(x=>{if(x.isIntersecting){x.target.classList.add('in');io.unobserve(x.target)}}),{threshold:.12});
 document.querySelectorAll('.reveal').forEach(el=>io.observe(el));
 const form=document.querySelector('form'),ok=document.querySelector('.ok');
-form.addEventListener('submit',e=>{e.preventDefault();const d=Object.fromEntries(new FormData(form));const all=JSON.parse(localStorage.getItem('messages')||'[]');all.push({...d,at:Date.now()});try{localStorage.setItem('messages',JSON.stringify(all))}catch{}form.style.display='none';ok.style.display='block'});
+if(form&&ok)form.addEventListener('submit',e=>{e.preventDefault();const d=Object.fromEntries(new FormData(form));const all=JSON.parse(localStorage.getItem('messages')||'[]');all.push({...d,at:Date.now()});try{localStorage.setItem('messages',JSON.stringify(all))}catch{}form.style.display='none';ok.style.display='block'});
+const cartn=document.getElementById('cartn');
+document.querySelectorAll('.add').forEach(b=>b.addEventListener('click',()=>{if(cartn)cartn.textContent=String(+cartn.textContent+1);b.textContent='Added ✓'}));
 `;
   const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="${esc(p.summary)}"><meta name="theme-color" content="${t.bg}"><title>${esc(p.name)}</title><link rel="stylesheet" href="styles.css"></head>
-<body>
-<header><div class="wrap bar"><a class="logo" href="#top"><span class="mark"></span>${esc(p.name)}</a><nav aria-label="Main">${nav}</nav><a class="btn primary" href="#contact">${esc(label(p.goal, 24))}</a><button class="menu" aria-label="Menu" aria-expanded="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button></div></header>
+<body data-kind="${arch}">
+<header><div class="wrap bar"><a class="logo" href="#top"><span class="mark"></span>${esc(p.name)}</a><nav aria-label="Main">${nav}</nav><a class="btn primary" href="${target}">${esc(cta)}</a><button class="menu" aria-label="Menu" aria-expanded="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button></div></header>
 <main id="top">
-<div class="hero"><div class="wrap"><div><span class="eyebrow reveal">${esc(p.name)}</span><h1 class="reveal" style="--d:80ms">${esc(p.name)}, <em>made simple</em></h1><p class="lead reveal" style="--d:160ms">${esc(p.summary)}</p><div class="cta reveal" style="--d:240ms"><a class="btn primary" href="#contact">${esc(label(p.goal, 24))}</a><a class="btn ghost" href="#s1">See how it works</a></div><div class="stats reveal" style="--d:320ms"><div><b>4.9★</b>from happy people</div><div><b>2 min</b>to get started</div></div></div>
-<div class="visual reveal" style="--d:200ms" aria-hidden="true"><div class="glass a"><b>This week</b><span>Everything in one calm place</span><div class="bars"><i style="height:38%"></i><i style="height:62%"></i><i style="height:48%"></i><i style="height:80%"></i><i style="height:66%"></i><i style="height:94%"></i></div></div><div class="glass b"><b>New</b><span>Fresh and ready for you</span></div><div class="glass c"><b>Loved</b><span>By people like you</span></div></div></div></div>
-<section id="s1" class="alt"><div class="wrap"><h2 class="reveal">${esc(pages[1] ?? 'What we offer')}</h2><p class="sub reveal">Everything you need, nothing you do not.</p><div class="grid">${cards}</div></div></section>
-<section id="s2"><div class="wrap"><h2 class="reveal">${esc(pages[2] ?? 'How it works')}</h2><p class="sub reveal">Three easy steps from hello to done.</p><div class="steps"><div class="step reveal"><h3>Say hello</h3><p>Tell us what you need in a sentence or two.</p></div><div class="step reveal" style="--d:90ms"><h3>We take care of it</h3><p>We do the hard part, you stay in the loop.</p></div><div class="step reveal" style="--d:180ms"><h3>Enjoy the result</h3><p>Simple, beautiful and ready to use.</p></div></div></div></section>
-<section class="alt"><div class="wrap"><div class="band reveal"><h2>Ready when you are</h2><p>${esc(p.goal)} in a minute. No pressure, no fine print.</p><a class="btn" href="#contact">${esc(label(p.goal, 24))}</a></div></div></section>
-${extras}
-<section id="contact"><div class="wrap"><h2 class="reveal">${esc(pages[last >= 3 ? last : 3] ?? 'Contact')}</h2><p class="sub reveal">Write a few words and we will get back to you.</p><form class="reveal"><label>Your name<input name="name" required autocomplete="name"></label><label>Email<input name="email" type="email" required autocomplete="email"></label><label>Message<textarea name="message" rows="4" required></textarea></label><button class="btn primary" type="submit">Send message</button></form><div class="ok" role="status"><b>Thank you!</b> Your message is on its way. We usually reply the same day.</div></div></section>
+<div class="hero${centered ? ' center' : ''}"><div class="wrap"><div><span class="eyebrow reveal">${esc(copy.eyebrow)}</span><h1 class="reveal" style="--d:80ms">${copy.h1(esc(p.name))}</h1><p class="lead reveal" style="--d:160ms">${esc(p.summary)}</p><div class="cta reveal" style="--d:240ms"><a class="btn primary" href="${target}">${esc(cta)}</a>${first ? `<a class="btn ghost" href="${second}">${esc(label(copy.second, 24))}</a>` : ''}</div></div>
+${centered ? '' : `<div class="visual reveal" style="--d:200ms" aria-hidden="true">${visual}</div>`}</div></div>
+${sections}
 </main>
 <footer><div class="wrap foot"><span>© ${esc(p.name)}</span><span>Made with Jack</span></div></footer>
 <script src="app.js"></script>
@@ -452,7 +1039,7 @@ ${extras}
     `<<<FILE index.html>>>\n${html}<<<END>>>`,
     `<<<FILE styles.css>>>\n${css}<<<END>>>`,
     `<<<FILE app.js>>>\n${js}<<<END>>>`,
-    `<<<FILE README.md>>>\n# ${p.name}\n\nOpen index.html to see the website. Example names, numbers and reviews are placeholders: replace them with your own.\n<<<END>>>`,
+    `<<<FILE README.md>>>\n# ${p.name}\n\nOpen index.html to see the website. It has exactly the pages in your plan: ${pages.join(', ')}. Example names, prices, hours, phone numbers and reviews are placeholders: replace them with your own.\n<<<END>>>`,
   ].join('\n');
 }
 
@@ -537,11 +1124,13 @@ function fromFiles(user: string, p: Parsed): Parsed | null {
   const name = /<title>([^<]+)<\/title>/.exec(head)?.[1];
   const css =
     /--bg:(#[0-9a-f]{6});--brand:(#[0-9a-f]{6});--accent:(#[0-9a-f]{6});--text:(#[0-9a-f]{6})/i.exec(head);
+  const kind = /<body data-kind="([a-z]+)"/.exec(head)?.[1];
   const nav = /<nav aria-label="Main">(.*?)<\/nav>/s.exec(head)?.[1];
   const menu = nav ? [...nav.matchAll(/<a [^>]*>([^<]+)<\/a>/g)].map((m) => unesc(m[1]!)) : [];
   return {
     ...p,
     name: name ? unesc(name) : p.name,
+    kind,
     colors: css ? [css[1]!, css[2]!, css[3]!, css[4]!] : p.colors,
     pages: menu.length ? ['Home', ...menu] : p.pages,
   };
