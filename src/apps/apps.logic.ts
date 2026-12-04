@@ -1,4 +1,6 @@
 import { zipSync, strToU8 } from 'fflate';
+import { briefText, type Brief } from './apps.brief.js';
+import { DESIGN_BRAIN } from './apps.design.js';
 
 /** Limits for one generated app. */
 export const MAX_FILES = 60;
@@ -153,20 +155,9 @@ file contents
 3. To remove a file: <<<DELETE path/name.ext>>>
 Only output files that change. Paths are relative, with no leading slash and no hidden (dot) files. Add a top-level README.md (what it is, how to run it) when starting a new app. Never write a marker without the word FILE (not <<<index.html>>>), never wrap files in code fences, and write nothing after the last file.`;
 
-/** What a good front-end designer knows, so non-technical people get pages that look professionally made. */
-const DESIGN_SENSE = `Design like a professional front-end designer (the person cannot fix a bad design themselves):
-- Start from the person's purpose and audience: pick one clear colour palette (a dark or light base, one brand colour, one soft accent), one or two fonts, and keep them everywhere.
-- Build a visual hierarchy: one clear headline, short supporting text, one obvious main button per screen. Use a consistent spacing scale (8, 16, 24, 40, 64px) and generous white space.
-- Type: body text 16px or larger, line height about 1.5, headings clearly bigger and bolder. Strong contrast between text and background.
-- Real, specific content that fits the idea (believable names, prices, sections). Never lorem ipsum, never empty boxes.
-- Include the states a real product has: hover and focus, empty, loading and error where they apply.
-- Rounded cards with subtle shadows or borders, consistent corner radius, simple inline SVG icons, smooth but short transitions.
-- Accessible: labels on inputs, alt text, visible focus, buttons that look like buttons.
-`;
-
 export const BUILD_SYSTEM = `You are Jack's app builder. You build small, complete, working web apps from a description.
 
-${DESIGN_SENSE}
+${DESIGN_BRAIN}
 Front end (shown to the person as a live preview):
 - Plain HTML, CSS and JavaScript: the app runs by opening index.html. No build step, no npm packages, no CDN links.
 - index.html is the entry. Link other files with relative paths (style.css, app.js, ...).
@@ -183,7 +174,7 @@ ${REPLY_FORMAT}`;
 
 export const BUILD_SYSTEM_MOBILE = `You are Jack's mobile app builder. You build a complete, working phone-app prototype from a description, for people who are not technical.
 
-${DESIGN_SENSE}
+${DESIGN_BRAIN}
 Mobile front end (shown to the person inside a phone frame as a live, clickable preview):
 - Plain HTML, CSS and JavaScript, opened through index.html. No build step, no npm packages, no CDN links. Design for a 390 x 844 phone screen first.
 - Make it feel like a native app: a fixed bottom tab bar (3 to 5 tabs) or a clear top bar with back buttons, full-screen screens that switch with JavaScript (no page reloads), a large title per screen, cards and lists, bottom sheets for actions, and a floating action button where it helps.
@@ -203,12 +194,15 @@ export function systemFor(kind: 'website' | 'mobile' | undefined): string {
   return kind === 'mobile' ? BUILD_SYSTEM_MOBILE : BUILD_SYSTEM;
 }
 
-/** The user's turn: the current files (so edits build on them) plus the request. */
-export function buildPrompt(files: AppFile[], request: string): string {
+/** The user's turn: the approved plan, the current files (so edits build on them) and the request. */
+export function buildPrompt(files: AppFile[], request: string, brief?: Brief | null): string {
+  const plan = brief
+    ? `Approved plan (build exactly this, in this style and these colours):\n${briefText(brief)}\n\n`
+    : '';
   const current = files.length
     ? `Current files:\n\n${files.map((f) => `<<<FILE ${f.path}>>>\n${f.content}\n<<<END>>>`).join('\n')}\n\n`
     : 'There are no files yet.\n\n';
-  return `${current}Request: ${request}`;
+  return `${plan}${current}Request: ${request}`;
 }
 
 /** Makes a name usable as a download file name. */

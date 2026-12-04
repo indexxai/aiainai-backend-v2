@@ -3994,6 +3994,129 @@
         ]
       }
     },
+    "/api/apps/{id}/plan": {
+      "post": {
+        "description": "Turns the idea into a plan anyone can read (what it is, who it is for, pages, features, look and colours, choices made for them). Saved on the app; the next build follows it. Send again with changes to refine it.",
+        "operationId": "AppsController_plan",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanAppDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanResultDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Jack works out the requirements first, in plain words",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/api/apps/{id}/brief": {
+      "put": {
+        "operationId": "AppsController_saveBrief",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BriefDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Save the plan after the person changed it",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
     "/api/apps/{id}/build": {
       "post": {
         "description": "text/event-stream: `model` → `note` {text} → `file-start` {path} → `file-delta` {path,text}… → `file-end` {path,content} (saved) | `file-removed` {path} … → `done` | `error` {app}. Building goes on if the page closes. Stop with `POST /api/apps/{id}/stop`: finished files are kept.",
@@ -8366,6 +8489,121 @@
           "at"
         ]
       },
+      "BriefPageDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "what": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "what"
+        ]
+      },
+      "BriefColorDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "hex": {
+            "type": "string",
+            "example": "#1a73e8"
+          }
+        },
+        "required": [
+          "name",
+          "hex"
+        ]
+      },
+      "BriefLookDto": {
+        "type": "object",
+        "properties": {
+          "mood": {
+            "type": "string"
+          },
+          "colors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BriefColorDto"
+            }
+          },
+          "style": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "mood",
+          "colors",
+          "style"
+        ]
+      },
+      "BriefDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "audience": {
+            "type": "string"
+          },
+          "goal": {
+            "type": "string"
+          },
+          "pages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BriefPageDto"
+            }
+          },
+          "features": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "look": {
+            "$ref": "#/components/schemas/BriefLookDto"
+          },
+          "content": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "assumptions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "questions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "name",
+          "summary",
+          "audience",
+          "goal",
+          "pages",
+          "features",
+          "look",
+          "content",
+          "assumptions",
+          "questions"
+        ]
+      },
       "AppDto": {
         "type": "object",
         "properties": {
@@ -8416,6 +8654,15 @@
           "error": {
             "type": "string",
             "nullable": true
+          },
+          "brief": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BriefDto"
+              }
+            ]
           }
         },
         "required": [
@@ -8428,7 +8675,8 @@
           "updatedAt",
           "files",
           "steps",
-          "error"
+          "error",
+          "brief"
         ]
       },
       "SaveAppFileDto": {
@@ -8445,6 +8693,43 @@
         "required": [
           "path",
           "content"
+        ]
+      },
+      "PlanAppDto": {
+        "type": "object",
+        "properties": {
+          "request": {
+            "type": "string",
+            "maxLength": 4000,
+            "description": "The idea, in the person’s own words"
+          },
+          "model": {
+            "type": "string",
+            "description": "A model key or \"auto\""
+          }
+        },
+        "required": [
+          "request"
+        ]
+      },
+      "PlanResultDto": {
+        "type": "object",
+        "properties": {
+          "brief": {
+            "$ref": "#/components/schemas/BriefDto"
+          },
+          "name": {
+            "type": "string"
+          },
+          "credits": {
+            "type": "number",
+            "description": "Credits this plan cost"
+          }
+        },
+        "required": [
+          "brief",
+          "name",
+          "credits"
         ]
       },
       "BuildAppDto": {

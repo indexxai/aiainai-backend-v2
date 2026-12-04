@@ -13,6 +13,26 @@ describe('apps over HTTP', () => {
   const api = () => request(app.getHttpServer());
   const seen: GatewayRequest[] = [];
   let answer = '';
+  const plans: { system: string; user: string }[] = [];
+  const planAnswer = {
+    name: 'Sunrise Bakery',
+    summary: 'A warm website for a bakery.',
+    audience: 'Families nearby',
+    goal: 'Order a cake',
+    pages: [{ name: 'Home', what: 'A welcome' }],
+    features: ['Order a cake'],
+    look: {
+      mood: 'warm',
+      colors: [
+        { name: 'Cream', hex: '#fff7ec' },
+        { name: 'Berry', hex: '#c2255c' },
+      ],
+      style: 'Rounded cards',
+    },
+    content: [],
+    assumptions: ['Pick up in the shop'],
+    questions: [],
+  };
   let a = '';
   let b = '';
 
@@ -66,6 +86,19 @@ describe('apps over HTTP', () => {
       for (let i = 0; i < answer.length; i += 9) yield { type: 'text', delta: answer.slice(i, i + 9) };
       yield { type: 'finish', outcome: 'ok', credits: 1, usage: { inputTokens: 1, outputTokens: 1 } };
     };
+    gw.object = (async (req: {
+      schema: { parse: (v: unknown) => unknown };
+      messages: { content: unknown }[];
+      system?: string;
+    }) => {
+      plans.push({ system: req.system ?? '', user: String(req.messages[0]!.content) });
+      return {
+        object: req.schema.parse(planAnswer),
+        model: { key: 'm', name: 'M', provider: 'p' },
+        auto: true,
+        credits: 1,
+      };
+    }) as unknown as typeof gw.object;
     a = await signUp('apps-a@example.com');
     b = await signUp('apps-b@example.com');
   });
@@ -145,5 +178,32 @@ describe('apps over HTTP', () => {
     const list = await get(a, '/apps').expect(200);
     const kinds = Object.fromEntries(list.body.map((x: { id: string; kind: string }) => [x.id, x.kind]));
     expect(kinds[id]).toBe('mobile');
+  });
+
+  it('plans first in plain words, names a new app, and builds from the approved plan', async () => {
+    const id = (await send(a, 'post', '/apps', { name: 'x' }).expect(200)).body.id as string;
+    await send(a, 'post', `/apps/${id}/plan`, { request: '  ' }).expect(422);
+    const res = await send(a, 'post', `/apps/${id}/plan`, { request: 'a website for my bakery' }).expect(200);
+    expect(res.body.brief.name).toBe('Sunrise Bakery');
+    expect(res.body.name).toBe('Sunrise Bakery');
+    expect(plans.at(-1)!.system).toMatch(/NOT technical/);
+    expect(plans.at(-1)!.user).toContain('a website for my bakery');
+
+    const saved = await get(a, `/apps/${id}`).expect(200);
+    expect(saved.body.name).toBe('Sunrise Bakery');
+    expect(saved.body.brief.goal).toBe('Order a cake');
+
+    const edited = { ...planAnswer, goal: 'Book a table' };
+    const put = await send(a, 'put', `/apps/${id}/brief`, edited).expect(200);
+    expect(put.body.brief.goal).toBe('Book a table');
+    await send(a, 'put', `/apps/${id}/brief`, { ...edited, pages: [] }).expect(422);
+
+    answer = 'On it.\n<<<FILE index.html>>>\n<p>hi</p>\n<<<END>>>\n';
+    await build(a, id, 'a website for my bakery').expect(200);
+    const prompt = String(seen.at(-1)!.messages[0]!.content);
+    expect(prompt).toContain('Approved plan');
+    expect(prompt).toContain('Book a table');
+    await send(b, 'post', `/apps/${id}/plan`, { request: 'hack' }).expect(404);
+    await send(b, 'put', `/apps/${id}/brief`, planAnswer).expect(404);
   });
 });

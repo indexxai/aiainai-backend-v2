@@ -17,12 +17,16 @@ import { ApiErrorResponse } from '../common/api-error.js';
 import { runKey } from '../common/live-runs.js';
 import { parseInput } from '../common/validation.js';
 import { requestIdOf, sendSse } from '../chats/sse.js';
+import { briefSchema } from './apps.brief.js';
 import { WorkspacesService } from '../workspaces/workspaces.service.js';
 import {
   AppDto,
   AppSummaryDto,
+  BriefDto,
   BuildAppDto,
   CreateAppDto,
+  PlanAppDto,
+  PlanResultDto,
   SaveAppFileDto,
   StopAppResultDto,
 } from './apps.dto.js';
@@ -33,6 +37,12 @@ const createInput = z.object({ name, kind: z.enum(['website', 'mobile']).default
 const buildInput = z
   .object({
     request: z.string().trim().min(1, 'Say what to build').max(4000),
+    model: z.string().trim().min(1).max(64).optional(),
+  })
+  .strict();
+const planInput = z
+  .object({
+    request: z.string().trim().min(1, 'Say what you want').max(4000),
     model: z.string().trim().min(1).max(64).optional(),
   })
   .strict();
@@ -131,6 +141,43 @@ export class AppsController {
     res.setHeader('Content-Disposition', `attachment; filename="${file}.zip"`);
     res.setHeader('Content-Length', String(data.byteLength));
     res.end(Buffer.from(data));
+  }
+
+  @Post(':id/plan')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Jack works out the requirements first, in plain words',
+    description:
+      'Turns the idea into a plan anyone can read (what it is, who it is for, pages, features, look and colours, ' +
+      'choices made for them). Saved on the app; the next build follows it. Send again with changes to refine it.',
+  })
+  @ApiBody({ type: PlanAppDto })
+  @ApiOkResponse({ type: PlanResultDto })
+  @ApiConflictResponse({ type: ApiErrorResponse })
+  async plan(
+    @CurrentUser() user: SessionUser,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<PlanResultDto> {
+    const input = parseInput(planInput, body ?? {});
+    const ctrl = new AbortController();
+    res.on('close', () => !res.writableFinished && ctrl.abort());
+    return this.apps.plan(await this.actor(user), id, input, ctrl.signal, requestIdOf(req, res));
+  }
+
+  @Put(':id/brief')
+  @ApiOperation({ summary: 'Save the plan after the person changed it' })
+  @ApiBody({ type: BriefDto })
+  @ApiOkResponse({ type: AppDto })
+  @ApiConflictResponse({ type: ApiErrorResponse })
+  async saveBrief(
+    @CurrentUser() user: SessionUser,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ): Promise<AppDto> {
+    return this.apps.saveBrief(await this.actor(user), id, parseInput(briefSchema, body ?? {}));
   }
 
   @Post(':id/build')

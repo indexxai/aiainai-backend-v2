@@ -1,3 +1,4 @@
+import { sampleBrief, sampleBuild } from './demo-app.js';
 import type {
   LanguageModelV4,
   LanguageModelV4CallOptions,
@@ -71,6 +72,12 @@ export class DemoLanguageModel implements LanguageModelV4 {
   private answer(options: LanguageModelV4CallOptions): string {
     const doc = sampleDocument(options);
     if (doc) return doc;
+    const system = options.prompt.find((m) => m.role === 'system');
+    const build = sampleBuild(
+      typeof system?.content === 'string' ? system.content : '',
+      lastUserText(options),
+    );
+    if (build) return build;
     const asked = lastUserText(options).trim().replace(/\s+/g, ' ');
     const quoted = asked.length > 120 ? `${asked.slice(0, 117)}…` : asked;
     return [
@@ -142,6 +149,11 @@ function sampleObject(options: LanguageModelV4CallOptions): unknown {
               : 'Suggested — common in this kind of document',
       })),
     };
+  }
+  if (schema?.properties && 'audience' in schema.properties && 'pages' in schema.properties) {
+    const said = lastUserText(options);
+    const asked = /\"\"\"\n([\s\S]*?)\n\"\"\"/.exec(said)?.[1] ?? said;
+    return sampleBrief(/a phone app/.test(said) ? 'mobile' : 'website', asked);
   }
   if (schema?.properties && 'memories' in schema.properties) return sampleMemories(lastUserText(options));
   if (schema?.properties && 'jackSteps' in schema.properties)

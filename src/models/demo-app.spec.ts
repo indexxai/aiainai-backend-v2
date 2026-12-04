@@ -1,0 +1,37 @@
+import { describe, expect, it } from 'vitest';
+import { briefSchema, briefText } from '../apps/apps.brief.js';
+import { BUILD_SYSTEM, BUILD_SYSTEM_MOBILE, BuildParser, buildPrompt } from '../apps/apps.logic.js';
+import { sampleBrief, sampleBuild } from './demo-app.js';
+
+/** The stand-in answers must follow the real formats, so the whole flow works without a key. */
+describe('demo plan and build', () => {
+  it('writes a plan that passes the same checks as a real one', () => {
+    for (const kind of ['website', 'mobile'] as const) {
+      const b = sampleBrief(kind, 'a landing page for my bakery with a menu and order form');
+      expect(briefSchema.safeParse(b).success).toBe(true);
+    }
+    expect(sampleBrief('website', 'a site called "Blue Door Studio" for photos').name).toBe(
+      'Blue Door Studio',
+    );
+    expect(sampleBrief('website', 'a landing page for my bakery').look.colors[1]!.hex).toBe('#c2255c');
+  });
+
+  it('builds a website and a phone app in the file format, using the approved plan', () => {
+    const brief = sampleBrief('website', 'a landing page for my bakery');
+    const user = buildPrompt([], 'a landing page for my bakery', brief);
+    expect(briefText(brief)).toContain('Berry #c2255c');
+    for (const [system, wide] of [
+      [BUILD_SYSTEM, true],
+      [BUILD_SYSTEM_MOBILE, false],
+    ] as const) {
+      const answer = sampleBuild(system, user)!;
+      const parser = new BuildParser();
+      const events = [...parser.push(answer), ...parser.finish()];
+      const files = events.filter((e) => e.type === 'file-end').map((e) => (e as { path: string }).path);
+      expect(files).toEqual(['index.html', 'styles.css', 'app.js', 'README.md']);
+      expect(answer).toContain('--brand:#c2255c');
+      expect(answer.includes('<nav aria-label="Main">')).toBe(wide);
+    }
+    expect(sampleBuild('You are Jack, a writer', 'hi')).toBeNull();
+  });
+});

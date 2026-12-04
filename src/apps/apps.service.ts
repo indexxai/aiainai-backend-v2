@@ -8,7 +8,8 @@ import { AppBuild, type AppKind } from '../database/schemas/app-build.schema.js'
 import type { Plan } from '../database/schemas/workspace.schema.js';
 import { GatewayService } from '../gateway/gateway.service.js';
 import type { SseEvent } from '../chats/sse.js';
-import type { AppDto, AppSummaryDto } from './apps.dto.js';
+import type { AppDto, AppSummaryDto, PlanResultDto } from './apps.dto.js';
+import { PLAN_SYSTEM, briefSchema, planPrompt, type Brief } from './apps.brief.js';
 import {
   systemFor,
   BuildParser,
@@ -65,6 +66,7 @@ export class AppsService {
         at: s.at.toISOString(),
       })),
       error: a.error ?? null,
+      brief: a.brief ?? null,
     };
   }
 
@@ -117,6 +119,57 @@ export class AppsService {
     const a = await this.find(actor, id);
     liveRuns.stop(runKey.app(id));
     await this.apps.updateOne({ _id: a._id }, { $set: { deletedAt: new Date() } });
+  }
+
+  /**
+   * Before any code: Jack works out what the person needs, in plain words (who it is for, the
+   * pages, the look). The plan is saved on the app and shown for approval; the build follows it.
+   * A brand-new app also takes the plan's friendly name.
+   */
+  async plan(
+    actor: AppActor,
+    id: string,
+    input: { request: string; model?: string },
+    signal: AbortSignal,
+    requestId?: string,
+  ): Promise<PlanResultDto> {
+    const a = await this.find(actor, id);
+    this.assertNotBuilding(a);
+    const result = await this.gateway.object({
+      workspaceId: actor.workspaceId,
+      userId: actor.userId,
+      plan: actor.plan,
+      tool: 'apps',
+      model: input.model ?? 'auto',
+      system: PLAN_SYSTEM,
+      messages: [
+        {
+          role: 'user',
+          content: planPrompt(a.kind === 'mobile' ? 'mobile' : 'website', input.request, a.brief),
+        },
+      ],
+      schema: briefSchema,
+      key: `app-plan:${id}:${new Types.ObjectId().toHexString()}`,
+      ref: { kind: 'app', id },
+      requestId,
+      abortSignal: signal,
+      maxOutputTokens: 2_500,
+    });
+    const brief = result.object;
+    const $set: Record<string, unknown> = { brief };
+    if (!a.files.length) $set.name = brief.name.slice(0, 120);
+    await this.apps.updateOne({ _id: a._id }, { $set, $inc: { credits: result.credits } });
+    return { brief, name: ($set.name as string | undefined) ?? a.name, credits: result.credits };
+  }
+
+  /** The person changed the plan (a colour, a page); Jack builds from this version. */
+  async saveBrief(actor: AppActor, id: string, brief: Brief): Promise<AppDto> {
+    const a = await this.find(actor, id);
+    this.assertNotBuilding(a);
+    const $set: Record<string, unknown> = { brief };
+    if (!a.files.length) $set.name = brief.name.slice(0, 120);
+    await this.apps.updateOne({ _id: a._id }, { $set });
+    return this.detail(actor, id);
   }
 
   /** The person edits a file by hand (or adds one). Not allowed while Jack is writing. */
@@ -255,7 +308,7 @@ export class AppsService {
         tool: 'apps',
         model: input.model ?? 'auto',
         system: systemFor(app.kind),
-        messages: [{ role: 'user', content: buildPrompt(files, input.request) }],
+        messages: [{ role: 'user', content: buildPrompt(files, input.request, app.brief) }],
         key: `app:${id.toHexString()}:${new Types.ObjectId().toHexString()}`,
         ref: { kind: 'app', id: id.toHexString() },
         requestId,

@@ -119,11 +119,74 @@ describe('website and mobile builders', () => {
     expect(systemFor(undefined)).toBe(BUILD_SYSTEM);
     expect(systemFor('mobile')).toBe(BUILD_SYSTEM_MOBILE);
     for (const prompt of [BUILD_SYSTEM, BUILD_SYSTEM_MOBILE]) {
-      expect(prompt).toContain('visual hierarchy');
+      expect(prompt).toContain('senior product designer');
       expect(prompt).toContain('<<<FILE path/name.ext>>>');
     }
     expect(BUILD_SYSTEM_MOBILE).toContain('390 x 844');
     expect(BUILD_SYSTEM_MOBILE).toContain('Capacitor');
     expect(BUILD_SYSTEM).not.toContain('390 x 844');
+  });
+});
+
+import { PLAN_SYSTEM, briefSchema, briefText, planPrompt, type Brief } from './apps.brief.js';
+import { DESIGN_BRAIN } from './apps.design.js';
+import { buildPrompt as buildPromptWithPlan } from './apps.logic.js';
+
+const brief: Brief = {
+  name: 'Sunrise Bakery',
+  summary: 'A warm website for a neighbourhood bakery where people can see the menu and order a cake.',
+  audience: 'Families nearby',
+  goal: 'Order a cake',
+  pages: [
+    { name: 'Home', what: 'A welcome and todays bakes' },
+    { name: 'Menu', what: 'Breads, cakes and prices' },
+  ],
+  features: ['See the menu', 'Order a cake'],
+  look: {
+    mood: 'warm and friendly',
+    colors: [
+      { name: 'Cream', hex: '#fff7ec' },
+      { name: 'Berry', hex: '#c2255c' },
+    ],
+    style: 'Rounded cards and a big friendly headline',
+  },
+  content: ['Sample prices'],
+  assumptions: ['Orders are collected in the shop'],
+  questions: ['What is the shop called?'],
+};
+
+describe('the plan and the design training', () => {
+  it('accepts a good plan and refuses a bad colour or an empty page list', () => {
+    expect(briefSchema.safeParse(brief).success).toBe(true);
+    expect(
+      briefSchema.safeParse({
+        ...brief,
+        look: { ...brief.look, colors: [{ name: 'x', hex: 'red' }, brief.look.colors[0]] },
+      }).success,
+    ).toBe(false);
+    expect(briefSchema.safeParse({ ...brief, pages: [] }).success).toBe(false);
+    expect(briefSchema.safeParse({ ...brief, questions: ['a', 'b', 'c', 'd'] }).success).toBe(false);
+  });
+
+  it('asks the planner for everyday words and decisions, not technical ones', () => {
+    expect(PLAN_SYSTEM).toMatch(/NOT technical/);
+    expect(PLAN_SYSTEM).toMatch(/assumptions/);
+    expect(PLAN_SYSTEM).toMatch(/same language/);
+    expect(planPrompt('mobile', 'a habit app')).toContain('a phone app');
+    expect(planPrompt('website', 'a bakery', brief)).toContain('The plan so far');
+  });
+
+  it('shows the builder the approved plan, and trains both builders on design', () => {
+    const text = briefText(brief);
+    expect(text).toContain('Berry #c2255c');
+    expect(buildPromptWithPlan([], 'go', brief)).toContain('Approved plan');
+    expect(buildPromptWithPlan([], 'go', brief)).toContain('Order a cake');
+    expect(buildPromptWithPlan([], 'go')).not.toContain('Approved plan');
+    for (const prompt of [BUILD_SYSTEM, BUILD_SYSTEM_MOBILE]) {
+      expect(prompt).toContain(DESIGN_BRAIN.slice(0, 80));
+    }
+    expect(DESIGN_BRAIN).toMatch(/clamp\(/);
+    expect(DESIGN_BRAIN).toMatch(/prefers-reduced-motion/);
+    expect(DESIGN_BRAIN).toMatch(/Never link to outside images/);
   });
 });

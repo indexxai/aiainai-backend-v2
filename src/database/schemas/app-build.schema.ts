@@ -1,5 +1,6 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Types, type HydratedDocument } from 'mongoose';
+import type { Brief } from '../../apps/apps.brief.js';
 import { baseSchemaOptions } from '../schema-options.js';
 
 /** idle: nothing running · building: Jack is writing files · ready · stopped part-way · failed */
@@ -36,6 +37,8 @@ export class AppBuild {
     default: [],
   })
   steps!: AppBuildStep[];
+  /** The plain-language plan Jack wrote (and the person approved) before building. */
+  @Prop({ type: Object, default: null }) brief?: Brief | null;
   @Prop({ type: String, enum: APP_STATUS, default: 'idle' }) status!: (typeof APP_STATUS)[number];
   @Prop({ type: String, default: null }) error?: string | null;
   @Prop({ type: Number, default: 0 }) credits!: number;
