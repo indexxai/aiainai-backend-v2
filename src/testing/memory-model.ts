@@ -32,13 +32,17 @@ export class MemoryModel {
     return this.findOne({ _id: new Types.ObjectId(String(id)) });
   }
 
-  findOneAndUpdate(filter: Doc, update: Doc, opts: { new?: boolean; projection?: Doc } = {}) {
+  findOneAndUpdate(
+    filter: Doc,
+    update: Doc,
+    opts: { new?: boolean; returnDocument?: 'before' | 'after'; projection?: Doc } = {},
+  ) {
     return single(async () => {
       const doc = this.docs.find((d) => matches(filter, d));
       if (!doc) return undefined;
       const before = clone(doc);
       apply(doc, update);
-      return opts.new ? doc : before;
+      return opts.new || opts.returnDocument === 'after' ? doc : before;
     }, opts.projection);
   }
 

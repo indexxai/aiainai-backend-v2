@@ -121,6 +121,13 @@ export function sampleBrief(kind: 'website' | 'mobile', request: string): Sample
 
 /* ── Builds ─────────────────────────────────────────────────────────────────── */
 
+/** Cuts at a word boundary so a label never ends mid-word. */
+const label = (s: string, max: number) => {
+  if (s.length <= max) return s;
+  const cut = s.slice(0, max);
+  return cut.slice(0, Math.max(cut.lastIndexOf(' '), 8)).trim();
+};
+
 const esc = (s: string) =>
   s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
@@ -268,13 +275,13 @@ form.addEventListener('submit',e=>{e.preventDefault();const d=Object.fromEntries
   const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="${esc(p.summary)}"><meta name="theme-color" content="${t.bg}"><title>${esc(p.name)}</title><link rel="stylesheet" href="styles.css"></head>
 <body>
-<header><div class="wrap bar"><a class="logo" href="#top"><span class="mark"></span>${esc(p.name)}</a><nav aria-label="Main">${nav}</nav><a class="btn primary" href="#contact">${esc(p.goal.slice(0, 28))}</a><button class="menu" aria-label="Menu" aria-expanded="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button></div></header>
+<header><div class="wrap bar"><a class="logo" href="#top"><span class="mark"></span>${esc(p.name)}</a><nav aria-label="Main">${nav}</nav><a class="btn primary" href="#contact">${esc(label(p.goal, 24))}</a><button class="menu" aria-label="Menu" aria-expanded="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button></div></header>
 <main id="top">
-<div class="hero"><div class="wrap"><div><span class="eyebrow reveal">${esc(p.name)}</span><h1 class="reveal" style="--d:80ms">${esc(p.name)}, <em>made simple</em></h1><p class="lead reveal" style="--d:160ms">${esc(p.summary)}</p><div class="cta reveal" style="--d:240ms"><a class="btn primary" href="#contact">${esc(p.goal.slice(0, 28))}</a><a class="btn ghost" href="#s1">See how it works</a></div><div class="stats reveal" style="--d:320ms"><div><b>4.9★</b>from happy people</div><div><b>2 min</b>to get started</div></div></div>
+<div class="hero"><div class="wrap"><div><span class="eyebrow reveal">${esc(p.name)}</span><h1 class="reveal" style="--d:80ms">${esc(p.name)}, <em>made simple</em></h1><p class="lead reveal" style="--d:160ms">${esc(p.summary)}</p><div class="cta reveal" style="--d:240ms"><a class="btn primary" href="#contact">${esc(label(p.goal, 24))}</a><a class="btn ghost" href="#s1">See how it works</a></div><div class="stats reveal" style="--d:320ms"><div><b>4.9★</b>from happy people</div><div><b>2 min</b>to get started</div></div></div>
 <div class="visual reveal" style="--d:200ms" aria-hidden="true"><div class="glass a"><b>This week</b><span>Everything in one calm place</span><div class="bars"><i style="height:38%"></i><i style="height:62%"></i><i style="height:48%"></i><i style="height:80%"></i><i style="height:66%"></i><i style="height:94%"></i></div></div><div class="glass b"><b>New</b><span>Fresh and ready for you</span></div><div class="glass c"><b>Loved</b><span>By people like you</span></div></div></div></div>
 <section id="s1" class="alt"><div class="wrap"><h2 class="reveal">${esc(pages[1] ?? 'What we offer')}</h2><p class="sub reveal">Everything you need, nothing you do not.</p><div class="grid">${cards}</div></div></section>
 <section id="s2"><div class="wrap"><h2 class="reveal">${esc(pages[2] ?? 'How it works')}</h2><p class="sub reveal">Three easy steps from hello to done.</p><div class="steps"><div class="step reveal"><h3>Say hello</h3><p>Tell us what you need in a sentence or two.</p></div><div class="step reveal" style="--d:90ms"><h3>We take care of it</h3><p>We do the hard part, you stay in the loop.</p></div><div class="step reveal" style="--d:180ms"><h3>Enjoy the result</h3><p>Simple, beautiful and ready to use.</p></div></div></div></section>
-<section class="alt"><div class="wrap"><div class="band reveal"><h2>Ready when you are</h2><p>${esc(p.goal)} in a minute. No pressure, no fine print.</p><a class="btn" href="#contact">${esc(p.goal.slice(0, 28))}</a></div></div></section>
+<section class="alt"><div class="wrap"><div class="band reveal"><h2>Ready when you are</h2><p>${esc(p.goal)} in a minute. No pressure, no fine print.</p><a class="btn" href="#contact">${esc(label(p.goal, 24))}</a></div></div></section>
 <section id="contact"><div class="wrap"><h2 class="reveal">${esc(pages[3] ?? 'Contact')}</h2><p class="sub reveal">Write a few words and we will get back to you.</p><form class="reveal"><label>Your name<input name="name" required autocomplete="name"></label><label>Email<input name="email" type="email" required autocomplete="email"></label><label>Message<textarea name="message" rows="4" required></textarea></label><button class="btn primary" type="submit">Send message</button></form><div class="ok" role="status"><b>Thank you!</b> Your message is on its way. We usually reply the same day.</div></div></section>
 </main>
 <footer><div class="wrap foot"><span>© ${esc(p.name)}</span><span>Made with Jack</span></div></footer>
@@ -314,7 +321,7 @@ function mobile(p: Parsed): string {
       (n, i) =>
         `<section class="screen" id="s${i}" ${i ? 'hidden' : ''}><h1>${esc(n)}</h1>${
           i === 0
-            ? `<div class="hero"><small>Welcome to</small><b>${esc(p.name)}</b><p>${esc(p.summary)}</p><button class="btn" data-sheet>${esc(p.goal.slice(0, 26))}</button></div>`
+            ? `<div class="hero"><small>Welcome to</small><b>${esc(p.name)}</b><p>${esc(p.summary)}</p><button class="btn" data-sheet>${esc(label(p.goal, 24))}</button></div>`
             : ''
         }<ul class="list">${list}</ul></section>`,
     )
@@ -342,7 +349,7 @@ document.querySelectorAll('.row').forEach(r=>r.addEventListener('click',open));
   const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="${t.bg}"><title>${esc(p.name)}</title><link rel="stylesheet" href="styles.css"></head>
 <body><div class="app"><main>${panels}</main><button class="fab" aria-label="Add">+</button><nav class="tabs" aria-label="Tabs">${tabs}</nav>
-<div class="sheet" role="dialog" aria-label="Quick add"><div><h2>${esc(p.goal.slice(0, 40))}</h2><p>This is where it happens. Everything stays on your phone.</p><button class="btn" data-close>Done</button></div></div></div>
+<div class="sheet" role="dialog" aria-label="Quick add"><div><h2>${esc(label(p.goal, 40))}</h2><p>This is where it happens. Everything stays on your phone.</p><button class="btn" data-close>Done</button></div></div></div>
 <script src="app.js"></script></body></html>
 `;
   return [
