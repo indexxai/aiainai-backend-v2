@@ -12,6 +12,8 @@ import {
   AUTO,
   isServable,
   pickAuto,
+  pickBest,
+  BEST,
   pickAutoImage,
   requiredPlan,
   routeOf,
@@ -127,6 +129,11 @@ export class ModelsService {
     const models = all.filter(
       (m) => !opts.openrouterOnly || routeOf(m, this.providers.availability) === 'openrouter',
     );
+    if (requested === BEST) {
+      const model = pickBest(models, plan, opts.tried);
+      if (!model) throw unavailable();
+      return { model, auto: true };
+    }
     if (requested === AUTO) {
       const model = pickAuto(models, plan, prompt, opts.tried);
       if (!model) throw unavailable();

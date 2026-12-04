@@ -17,12 +17,18 @@ import { ApiErrorResponse } from '../common/api-error.js';
 import { runKey } from '../common/live-runs.js';
 import { parseInput } from '../common/validation.js';
 import { requestIdOf, sendSse } from '../chats/sse.js';
+import { briefSchema } from './apps.brief.js';
 import { WorkspacesService } from '../workspaces/workspaces.service.js';
 import {
+  AddressDto,
   AppDto,
   AppSummaryDto,
+  BriefDto,
   BuildAppDto,
   CreateAppDto,
+  PlanAppDto,
+  PlanResultDto,
+  PublishAppDto,
   SaveAppFileDto,
   StopAppResultDto,
 } from './apps.dto.js';
@@ -36,7 +42,14 @@ const buildInput = z
     model: z.string().trim().min(1).max(64).optional(),
   })
   .strict();
+const planInput = z
+  .object({
+    request: z.string().trim().min(1, 'Say what you want').max(4000),
+    model: z.string().trim().min(1).max(64).optional(),
+  })
+  .strict();
 const fileInput = z.object({ path: z.string().max(120), content: z.string().max(200_000) }).strict();
+const publishInput = z.object({ slug: z.string().trim().toLowerCase().max(40).optional() }).strict();
 const pathQuery = z.object({ path: z.string().min(1).max(120) });
 
 /** Mini apps Jack builds: files, step-by-step changes, and a zip of the whole project. */
@@ -133,6 +146,43 @@ export class AppsController {
     res.end(Buffer.from(data));
   }
 
+  @Post(':id/plan')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Jack works out the requirements first, in plain words',
+    description:
+      'Turns the idea into a plan anyone can read (what it is, who it is for, pages, features, look and colours, ' +
+      'choices made for them). Saved on the app; the next build follows it. Send again with changes to refine it.',
+  })
+  @ApiBody({ type: PlanAppDto })
+  @ApiOkResponse({ type: PlanResultDto })
+  @ApiConflictResponse({ type: ApiErrorResponse })
+  async plan(
+    @CurrentUser() user: SessionUser,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<PlanResultDto> {
+    const input = parseInput(planInput, body ?? {});
+    const ctrl = new AbortController();
+    res.on('close', () => !res.writableFinished && ctrl.abort());
+    return this.apps.plan(await this.actor(user), id, input, ctrl.signal, requestIdOf(req, res));
+  }
+
+  @Put(':id/brief')
+  @ApiOperation({ summary: 'Save the plan after the person changed it' })
+  @ApiBody({ type: BriefDto })
+  @ApiOkResponse({ type: AppDto })
+  @ApiConflictResponse({ type: ApiErrorResponse })
+  async saveBrief(
+    @CurrentUser() user: SessionUser,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ): Promise<AppDto> {
+    return this.apps.saveBrief(await this.actor(user), id, parseInput(briefSchema, body ?? {}));
+  }
+
   @Post(':id/build')
   @ApiOperation({
     summary: 'Ask Jack to build or change the app, streamed file by file',
@@ -159,6 +209,41 @@ export class AppsController {
     await sendSse(req, res, runKey.app(id), (signal) =>
       this.apps.build(actor, app, input, signal, requestId),
     );
+  }
+
+  @Get(':id/address')
+  @ApiOperation({ summary: 'The address this app would be put online at (nothing is claimed)' })
+  @ApiOkResponse({ type: AddressDto })
+  @ApiNotFoundResponse({ type: ApiErrorResponse })
+  async address(@CurrentUser() user: SessionUser, @Param('id') id: string): Promise<AddressDto> {
+    return this.apps.address(await this.actor(user), user, id);
+  }
+
+  @Post(':id/publish')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Put the app online at /<your-handle>/<project>',
+    description:
+      'The first time this picks the address (from your name and the app’s name, or the `slug` you send) and ' +
+      'keeps it for good. Calling it again puts the latest version online at the same address.',
+  })
+  @ApiBody({ type: PublishAppDto, required: false })
+  @ApiOkResponse({ type: AppDto })
+  @ApiConflictResponse({ type: ApiErrorResponse })
+  async publish(
+    @CurrentUser() user: SessionUser,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ): Promise<AppDto> {
+    const input = parseInput(publishInput, body ?? {});
+    return this.apps.publish(await this.actor(user), user, id, input.slug);
+  }
+
+  @Delete(':id/publish')
+  @ApiOperation({ summary: 'Take the app offline (the address stays yours)' })
+  @ApiOkResponse({ type: AppDto })
+  async unpublish(@CurrentUser() user: SessionUser, @Param('id') id: string): Promise<AppDto> {
+    return this.apps.unpublish(await this.actor(user), id);
   }
 
   @Post(':id/stop')

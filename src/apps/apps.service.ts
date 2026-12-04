@@ -6,9 +6,23 @@ import { liveRuns, runKey } from '../common/live-runs.js';
 import { scoped } from '../database/scoped.js';
 import { AppBuild, type AppKind } from '../database/schemas/app-build.schema.js';
 import type { Plan } from '../database/schemas/workspace.schema.js';
+import { BEST } from '../models/models.logic.js';
 import { GatewayService } from '../gateway/gateway.service.js';
 import type { SseEvent } from '../chats/sse.js';
-import type { AppDto, AppSummaryDto } from './apps.dto.js';
+import type { AddressDto, AppDto, AppSummaryDto, LiveDto, PlanResultDto } from './apps.dto.js';
+import { UserProfile } from '../database/schemas/user-profile.schema.js';
+import {
+  firstFree,
+  handleBase,
+  sameFiles,
+  slugBase,
+  validSlug,
+  RESERVED,
+  resolveFile,
+  injectBase,
+  contentType,
+} from './apps.publish.js';
+import { PLAN_SYSTEM, briefSchema, planPrompt, type Brief } from './apps.brief.js';
 import {
   systemFor,
   BuildParser,
@@ -28,6 +42,7 @@ export interface AppActor {
 
 type Lean = AppBuild & { _id: Types.ObjectId; createdAt: Date; updatedAt: Date };
 
+const isDuplicate = (err: unknown) => (err as { code?: number } | null)?.code === 11000;
 const notFound = () => new AppError('not_found', 'We can’t find that app.', HttpStatus.NOT_FOUND);
 /** A build that hasn't moved for this long is treated as dead (server restarted mid-build). */
 const STALE_MS = 5 * 60_000;
@@ -38,8 +53,22 @@ export class AppsService {
 
   constructor(
     @InjectModel(AppBuild.name) private readonly apps: Model<AppBuild>,
+    @InjectModel(UserProfile.name) private readonly profiles: Model<UserProfile>,
     private readonly gateway: GatewayService,
   ) {}
+
+  private liveOf(a: Lean): LiveDto | null {
+    if (!a.publishedOwner || !a.publishedSlug) return null;
+    return {
+      path: `/${a.publishedOwner}/${a.publishedSlug}`,
+      handle: a.publishedOwner,
+      slug: a.publishedSlug,
+      online: !!a.live,
+      version: a.live?.version ?? 0,
+      publishedAt: a.live?.at ? new Date(a.live.at).toISOString() : null,
+      behind: !!a.live && !sameFiles(a.files, a.live.files),
+    };
+  }
 
   private summary(a: Lean): AppSummaryDto {
     return {
@@ -50,6 +79,7 @@ export class AppsService {
       fileCount: a.files.length,
       credits: a.credits,
       updatedAt: a.updatedAt.toISOString(),
+      live: this.liveOf(a),
     };
   }
 
@@ -65,6 +95,7 @@ export class AppsService {
         at: s.at.toISOString(),
       })),
       error: a.error ?? null,
+      brief: a.brief ?? null,
     };
   }
 
@@ -86,6 +117,9 @@ export class AppsService {
         credits: 1,
         updatedAt: 1,
         files: 1,
+        publishedOwner: 1,
+        publishedSlug: 1,
+        live: 1,
       })
       .sort({ updatedAt: -1 })
       .limit(MAX_APPS)
@@ -116,7 +150,202 @@ export class AppsService {
   async remove(actor: AppActor, id: string): Promise<void> {
     const a = await this.find(actor, id);
     liveRuns.stop(runKey.app(id));
-    await this.apps.updateOne({ _id: a._id }, { $set: { deletedAt: new Date() } });
+    await this.apps.updateOne(
+      { _id: a._id },
+      { $set: { deletedAt: new Date(), live: null }, $unset: { publishedOwner: '', publishedSlug: '' } },
+    );
+  }
+
+  /** The person's handle: made from their name on the first publish, then kept. */
+  private async handleFor(user: { id: string; name: string; email: string }): Promise<string> {
+    const profile = await this.profiles.findOne({ userId: user.id }).lean<{ handle?: string }>();
+    if (profile?.handle) return profile.handle;
+    const taken = async (h: string) =>
+      RESERVED.has(h) || !!(await this.profiles.findOne({ handle: h }, { _id: 1 }).lean());
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const handle = await firstFree(handleBase(user.name, user.email), taken);
+      try {
+        await this.profiles.updateOne({ userId: user.id }, { $set: { handle } });
+        const saved = await this.profiles.findOne({ userId: user.id }).lean<{ handle?: string }>();
+        if (saved?.handle) return saved.handle;
+      } catch (err) {
+        if (!isDuplicate(err)) throw err;
+      }
+    }
+    throw new AppError('conflict', 'We couldn’t pick an address for you. Try again.', HttpStatus.CONFLICT);
+  }
+
+  /** The address the app would get (or already has), without claiming anything. */
+  async address(
+    actor: AppActor,
+    user: { id: string; name: string; email: string },
+    id: string,
+  ): Promise<AddressDto> {
+    const a = await this.find(actor, id);
+    if (a.publishedOwner && a.publishedSlug)
+      return { handle: a.publishedOwner, slug: a.publishedSlug, fixed: true };
+    const profile = await this.profiles.findOne({ userId: user.id }).lean<{ handle?: string }>();
+    const handle =
+      profile?.handle ??
+      (await firstFree(
+        handleBase(user.name, user.email),
+        async (h) => RESERVED.has(h) || !!(await this.profiles.findOne({ handle: h }, { _id: 1 }).lean()),
+      ));
+    const slug = await firstFree(
+      slugBase(a.name),
+      async (s) =>
+        !!(await this.apps.findOne({ publishedOwner: handle, publishedSlug: s }, { _id: 1 }).lean()),
+    );
+    return { handle, slug, fixed: false };
+  }
+
+  /**
+   * Puts the app online at /<handle>/<project> (or updates what is online). The first time picks the
+   * address and keeps it; later calls only refresh the live copy.
+   */
+  async publish(
+    actor: AppActor,
+    user: { id: string; name: string; email: string },
+    id: string,
+    wantSlug?: string,
+  ): Promise<AppDto> {
+    const a = await this.find(actor, id);
+    this.assertNotBuilding(a);
+    if (!a.files.length)
+      throw new AppError(
+        'conflict',
+        'Nothing to put online yet. Ask Jack to build something first.',
+        HttpStatus.CONFLICT,
+      );
+    if (!resolveFile(a.files, ''))
+      throw new AppError(
+        'conflict',
+        'A website needs a page (an .html file) to put online.',
+        HttpStatus.CONFLICT,
+      );
+    let owner = a.publishedOwner;
+    let slug = a.publishedSlug;
+    if (!owner || !slug) {
+      owner = await this.handleFor(user);
+      if (wantSlug !== undefined && wantSlug !== '') {
+        if (!validSlug(wantSlug))
+          throw new AppError(
+            'bad_request',
+            'Use 3 to 40 lowercase letters, numbers or single hyphens for the address.',
+            HttpStatus.BAD_REQUEST,
+          );
+        const clash = await this.apps
+          .findOne({ publishedOwner: owner, publishedSlug: wantSlug }, { _id: 1 })
+          .lean();
+        if (clash || RESERVED.has(wantSlug))
+          throw new AppError('conflict', 'You already use that address. Pick another.', HttpStatus.CONFLICT);
+        slug = wantSlug;
+      } else {
+        const o = owner;
+        slug = await firstFree(
+          slugBase(a.name),
+          async (s) =>
+            !!(await this.apps.findOne({ publishedOwner: o, publishedSlug: s }, { _id: 1 }).lean()),
+        );
+      }
+    }
+    const version = (a.live?.version ?? 0) + 1;
+    try {
+      await this.apps.updateOne(
+        { _id: a._id },
+        {
+          $set: {
+            publishedOwner: owner,
+            publishedSlug: slug,
+            live: {
+              files: a.files.map((f) => ({ path: f.path, content: f.content })),
+              version,
+              at: new Date(),
+            },
+          },
+        },
+      );
+    } catch (err) {
+      if (isDuplicate(err))
+        throw new AppError('conflict', 'That address was just taken. Try again.', HttpStatus.CONFLICT);
+      throw err;
+    }
+    return this.detail(actor, id);
+  }
+
+  /** Takes the site offline. The address stays yours, so putting it online again gives the same link. */
+  async unpublish(actor: AppActor, id: string): Promise<AppDto> {
+    const a = await this.find(actor, id);
+    await this.apps.updateOne({ _id: a._id }, { $set: { live: null } });
+    return this.detail(actor, id);
+  }
+
+  /** What a visitor gets at /<handle>/<project>/<rest>: the file, how to label it, or null. */
+  async site(
+    handle: string,
+    slug: string,
+    rest: string,
+  ): Promise<{ body: string; type: string } | { missing: 'site' | 'file' }> {
+    const a = await this.apps
+      .findOne({ publishedOwner: handle, publishedSlug: slug, deletedAt: null })
+      .lean<Lean>();
+    if (!a?.live) return { missing: 'site' };
+    const file = resolveFile(a.live.files, rest);
+    if (!file) return { missing: 'file' };
+    const type = contentType(file.path);
+    const body = type.startsWith('text/html') ? injectBase(file.content, handle, slug) : file.content;
+    return { body, type };
+  }
+
+  /**
+   * Before any code: Jack works out what the person needs, in plain words (who it is for, the
+   * pages, the look). The plan is saved on the app and shown for approval; the build follows it.
+   * A brand-new app also takes the plan's friendly name.
+   */
+  async plan(
+    actor: AppActor,
+    id: string,
+    input: { request: string; model?: string },
+    signal: AbortSignal,
+    requestId?: string,
+  ): Promise<PlanResultDto> {
+    const a = await this.find(actor, id);
+    this.assertNotBuilding(a);
+    const result = await this.gateway.object({
+      workspaceId: actor.workspaceId,
+      userId: actor.userId,
+      plan: actor.plan,
+      tool: 'apps',
+      model: input.model ?? BEST,
+      system: PLAN_SYSTEM,
+      messages: [
+        {
+          role: 'user',
+          content: planPrompt(a.kind === 'mobile' ? 'mobile' : 'website', input.request, a.brief),
+        },
+      ],
+      schema: briefSchema,
+      key: `app-plan:${id}:${new Types.ObjectId().toHexString()}`,
+      ref: { kind: 'app', id },
+      requestId,
+      abortSignal: signal,
+      maxOutputTokens: 2_500,
+    });
+    const brief = result.object;
+    const $set: Record<string, unknown> = { brief };
+    if (!a.files.length) $set.name = brief.name.slice(0, 120);
+    await this.apps.updateOne({ _id: a._id }, { $set, $inc: { credits: result.credits } });
+    return { brief, name: ($set.name as string | undefined) ?? a.name, credits: result.credits };
+  }
+
+  /** The person changed the plan (a colour, a page); Jack builds from this version. */
+  async saveBrief(actor: AppActor, id: string, brief: Brief): Promise<AppDto> {
+    const a = await this.find(actor, id);
+    this.assertNotBuilding(a);
+    const $set: Record<string, unknown> = { brief };
+    if (!a.files.length) $set.name = brief.name.slice(0, 120);
+    await this.apps.updateOne({ _id: a._id }, { $set });
+    return this.detail(actor, id);
   }
 
   /** The person edits a file by hand (or adds one). Not allowed while Jack is writing. */
@@ -253,9 +482,9 @@ export class AppsService {
         userId: actor.userId,
         plan: actor.plan,
         tool: 'apps',
-        model: input.model ?? 'auto',
+        model: input.model ?? BEST,
         system: systemFor(app.kind),
-        messages: [{ role: 'user', content: buildPrompt(files, input.request) }],
+        messages: [{ role: 'user', content: buildPrompt(files, input.request, app.brief) }],
         key: `app:${id.toHexString()}:${new Types.ObjectId().toHexString()}`,
         ref: { kind: 'app', id: id.toHexString() },
         requestId,

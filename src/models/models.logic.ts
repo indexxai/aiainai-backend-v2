@@ -105,6 +105,31 @@ export const AUTO_PREFERENCE = {
 export const QUICK_PROMPT_CHARS = 280;
 
 /**
+ * "Best": the strongest model on the person's plan, whatever the prompt length. For work where quality
+ * matters more than speed (building a website or app). Falls back down the list if a model fails.
+ */
+export const BEST = 'best';
+export const BEST_PREFERENCE = [
+  'claude-opus',
+  'gpt',
+  'claude-sonnet',
+  'gemini-pro',
+  'gpt-mini',
+  'claude-haiku',
+] as const;
+
+export function pickBest(servable: ModelInfo[], plan: Plan, tried?: readonly string[]): ModelInfo | null {
+  const candidates = servable.filter(
+    (m) => m.kind === 'text' && m.autoEligible && allowedOn(m, plan) && !tried?.includes(m.key),
+  );
+  for (const key of BEST_PREFERENCE) {
+    const hit = candidates.find((m) => m.key === key);
+    if (hit) return hit;
+  }
+  return [...candidates].sort((a, b) => b.credits - a.credits || a.sortOrder - b.sortOrder)[0] ?? null;
+}
+
+/**
  * `tried` lists models that already failed this request. The fallback then goes cheaper: the
  * preferred model priced below every failed one, else the cheapest model left.
  */

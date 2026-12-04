@@ -5,12 +5,78 @@ export class AppFileDto {
   @ApiProperty() content!: string;
 }
 
+export class BriefPageDto {
+  @ApiProperty() name!: string;
+  @ApiProperty() what!: string;
+}
+export class BriefColorDto {
+  @ApiProperty() name!: string;
+  @ApiProperty({ example: '#1a73e8' }) hex!: string;
+}
+export class BriefLookDto {
+  @ApiProperty() mood!: string;
+  @ApiProperty({ type: [BriefColorDto] }) colors!: BriefColorDto[];
+  @ApiProperty() style!: string;
+}
+/** The plan Jack writes before building, in everyday words. */
+export class BriefDto {
+  @ApiProperty() name!: string;
+  @ApiProperty() summary!: string;
+  @ApiProperty() audience!: string;
+  @ApiProperty() goal!: string;
+  @ApiProperty({ type: [BriefPageDto] }) pages!: BriefPageDto[];
+  @ApiProperty({ type: [String] }) features!: string[];
+  @ApiProperty({ type: BriefLookDto }) look!: BriefLookDto;
+  @ApiProperty({ type: [String] }) content!: string[];
+  @ApiProperty({ type: [String] }) assumptions!: string[];
+  @ApiProperty({ type: [String] }) questions!: string[];
+}
+
+export class PlanAppDto {
+  @ApiProperty({ maxLength: 4000, description: 'The idea, in the person’s own words' }) request!: string;
+  @ApiPropertyOptional({ description: 'A model key or "auto"' }) model?: string;
+}
+
+export class PlanResultDto {
+  @ApiProperty({ type: BriefDto }) brief!: BriefDto;
+  @ApiProperty() name!: string;
+  @ApiProperty({ description: 'Credits this plan cost' }) credits!: number;
+}
+
 export class AppStepDto {
   @ApiProperty() request!: string;
   @ApiProperty({ description: 'What Jack said it was doing' }) note!: string;
   @ApiProperty({ type: [String] }) changed!: string[];
   @ApiProperty({ type: [String] }) removed!: string[];
   @ApiProperty() at!: string;
+}
+
+/** An app that is online. */
+export class LiveDto {
+  @ApiProperty({ example: '/ayesha-khan/sunrise-bakery', description: 'Add the website’s address in front' })
+  path!: string;
+  @ApiProperty({ example: 'ayesha-khan' }) handle!: string;
+  @ApiProperty({ example: 'sunrise-bakery' }) slug!: string;
+  @ApiProperty({ description: 'False while it is taken offline; the address is kept for later' })
+  online!: boolean;
+  @ApiProperty({ description: 'How many times it has been put online (1 the first time)' }) version!: number;
+  @ApiProperty({ type: String, nullable: true }) publishedAt!: string | null;
+  @ApiProperty({ description: 'True when the app has changes that visitors can’t see yet' }) behind!: boolean;
+}
+
+export class AddressDto {
+  @ApiProperty({ example: 'ayesha-khan' }) handle!: string;
+  @ApiProperty({ example: 'sunrise-bakery' }) slug!: string;
+  @ApiProperty({ description: 'True when the app already has this address (it is online or was before)' })
+  fixed!: boolean;
+}
+
+export class PublishAppDto {
+  @ApiPropertyOptional({
+    example: 'sunrise-bakery',
+    description: 'The project part of the address (first time only). Letters, numbers and hyphens.',
+  })
+  slug?: string;
 }
 
 export class AppSummaryDto {
@@ -21,12 +87,14 @@ export class AppSummaryDto {
   @ApiProperty() fileCount!: number;
   @ApiProperty() credits!: number;
   @ApiProperty() updatedAt!: string;
+  @ApiProperty({ type: LiveDto, nullable: true }) live!: LiveDto | null;
 }
 
 export class AppDto extends AppSummaryDto {
   @ApiProperty({ type: [AppFileDto] }) files!: AppFileDto[];
   @ApiProperty({ type: [AppStepDto] }) steps!: AppStepDto[];
   @ApiProperty({ type: String, nullable: true }) error!: string | null;
+  @ApiProperty({ type: BriefDto, nullable: true }) brief!: BriefDto | null;
 }
 
 export class CreateAppDto {

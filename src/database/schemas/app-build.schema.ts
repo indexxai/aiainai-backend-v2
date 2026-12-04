@@ -1,5 +1,6 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Types, type HydratedDocument } from 'mongoose';
+import type { Brief } from '../../apps/apps.brief.js';
 import { baseSchemaOptions } from '../schema-options.js';
 
 /** idle: nothing running · building: Jack is writing files · ready · stopped part-way · failed */
@@ -23,6 +24,13 @@ export interface AppBuildStep {
   at: Date;
 }
 
+/** The copy of an app that is online: frozen when the person puts it online, until they update it. */
+export interface AppBuildLive {
+  files: AppBuildFile[];
+  version: number;
+  at: Date;
+}
+
 /** A mini app Jack builds: its files, and the history of changes that made them. */
 @Schema({ ...baseSchemaOptions, collection: 'apps' })
 export class AppBuild {
@@ -36,12 +44,23 @@ export class AppBuild {
     default: [],
   })
   steps!: AppBuildStep[];
+  /** The plain-language plan Jack wrote (and the person approved) before building. */
+  @Prop({ type: Object, default: null }) brief?: Brief | null;
   @Prop({ type: String, enum: APP_STATUS, default: 'idle' }) status!: (typeof APP_STATUS)[number];
   @Prop({ type: String, default: null }) error?: string | null;
   @Prop({ type: Number, default: 0 }) credits!: number;
+  /** Address: `/<publishedOwner>/<publishedSlug>`. Kept for the app's life so the link never changes. */
+  @Prop({ type: String }) publishedOwner?: string;
+  @Prop({ type: String }) publishedSlug?: string;
+  /** What visitors see. Null while the app is offline (the address stays reserved). */
+  @Prop({ type: Object, default: null }) live?: AppBuildLive | null;
   @Prop({ type: Date, default: null }) deletedAt?: Date | null;
 }
 
 export type AppBuildDocument = HydratedDocument<AppBuild>;
 export const AppBuildSchema = SchemaFactory.createForClass(AppBuild);
 AppBuildSchema.index({ workspaceId: 1, deletedAt: 1, updatedAt: -1 });
+AppBuildSchema.index(
+  { publishedOwner: 1, publishedSlug: 1 },
+  { unique: true, partialFilterExpression: { publishedSlug: { $type: 'string' } } },
+);
