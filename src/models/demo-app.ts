@@ -66,7 +66,69 @@ const DEFAULT_PALETTE = {
 const title = (s: string) => s.replace(/\b\w/g, (c) => c.toUpperCase());
 
 /** A plan from the person's words (sample): name, pages and colours picked from simple cues. */
+const SHADES: [RegExp, string, string][] = [
+  [/\bgreen\b/i, 'Green', '#16a34a'],
+  [/\bblue\b/i, 'Blue', '#2563eb'],
+  [/\b(?:red|crimson)\b/i, 'Red', '#dc2626'],
+  [/\b(?:pink|rose)\b/i, 'Pink', '#ec4899'],
+  [/\b(?:purple|violet)\b/i, 'Purple', '#7c3aed'],
+  [/\b(?:orange|amber)\b/i, 'Orange', '#f97316'],
+  [/\b(?:yellow|gold)\b/i, 'Gold', '#eab308'],
+  [/\b(?:teal|turquoise)\b/i, 'Teal', '#0d9488'],
+  [/\b(?:black|dark)\b/i, 'Night', '#111114'],
+];
+const MOODS: [RegExp, string][] = [
+  [/playful|fun|friendly/i, 'playful, bright and fun'],
+  [/minimal|simple|clean/i, 'minimal, quiet and clean'],
+  [/luxur|premium|elegant|classy/i, 'elegant, premium and calm'],
+  [/bold|strong|energetic/i, 'bold, energetic and confident'],
+  [/professional|serious|corporate/i, 'professional, clear and trustworthy'],
+];
+
+/** Applies the person's "change wanted" notes (sample): colour, mood and pages added or removed. */
+function applyChanges(b: SampleBrief, changes: string[]): SampleBrief {
+  for (const c of changes) {
+    const shade = SHADES.find(([re]) => re.test(c));
+    if (shade) {
+      const [, name, hex] = shade;
+      const dark = name === 'Night';
+      const colors = b.look.colors.map((x) => ({ ...x }));
+      if (dark) colors[0] = { name, hex };
+      else colors[1] = { name, hex };
+      b.look = { ...b.look, colors, style: `${b.look.style}. Main colour is now ${name.toLowerCase()}` };
+    }
+    const mood = MOODS.find(([re]) => re.test(c));
+    if (mood) b.look = { ...b.look, mood: mood[1] };
+    for (const m of c.matchAll(
+      /\badd(?:\s+(?:a|an|the))?\s+([a-z' -]{2,28}?)\s*(?:page|screen|section|tab)?(?=\s+(?:and|with|too|please|to)\b|[,.;]|$)/gi,
+    )) {
+      const nm = title(m[1]!.trim());
+      if (nm && !b.pages.some((p) => p.name.toLowerCase() === nm.toLowerCase()))
+        b.pages = [
+          ...b.pages.slice(0, -1),
+          { name: nm, what: `A ${nm.toLowerCase()} area, as you asked` },
+          ...b.pages.slice(-1),
+        ];
+    }
+    for (const m of c.matchAll(
+      /\b(?:remove|delete|drop)\s+(?:the\s+)?([a-z' -]{2,28}?)\s*(?:page|screen|section)?(?=\s+(?:and|too)\b|[,.;]|$)/gi,
+    )) {
+      const nm = m[1]!.trim().toLowerCase();
+      const left = b.pages.filter((p) => !p.name.toLowerCase().includes(nm));
+      if (left.length >= 2) b.pages = left;
+    }
+    b.assumptions = [...b.assumptions, `Updated as you asked: ${c.replace(/\s+/g, ' ').slice(0, 120)}`];
+  }
+  return b;
+}
+
 export function sampleBrief(kind: 'website' | 'mobile', request: string): SampleBrief {
+  const [first = '', ...rest] = request.split(/\n+\s*Change wanted:\s*/i);
+  const brief = baseBrief(kind, first);
+  return rest.length ? applyChanges(brief, rest) : brief;
+}
+
+function baseBrief(kind: 'website' | 'mobile', request: string): SampleBrief {
   const text = request.trim().replace(/\s+/g, ' ');
   const called =
     /\b(?:called|named)\s+"?([A-Za-z0-9'& ]{2,30}?)"?(?:[,.]|\s+(?:with|that|for|and)\b|$)/i.exec(text)?.[1];

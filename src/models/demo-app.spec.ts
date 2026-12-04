@@ -35,3 +35,16 @@ describe('demo plan and build', () => {
     expect(sampleBuild('You are Jack, a writer', 'hi')).toBeNull();
   });
 });
+
+describe('sampleBrief changes', () => {
+  it('applies colour, mood and added pages from "Change wanted"', () => {
+    const b = sampleBrief(
+      'website',
+      'a website for my bakery\n\nChange wanted: use green, more playful, add a gallery page',
+    );
+    expect(b.look.colors[1]).toEqual({ name: 'Green', hex: '#16a34a' });
+    expect(b.look.mood).toContain('playful');
+    expect(b.pages.map((p) => p.name)).toContain('Gallery');
+    expect(b.pages.at(-1)?.name).toBe('Contact');
+  });
+});
