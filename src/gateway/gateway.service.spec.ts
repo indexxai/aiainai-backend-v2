@@ -152,6 +152,28 @@ describe('GatewayService', () => {
     expect(credits.calls.at(-1)).toEqual({ op: 'release' });
   });
 
+  it('a model that finishes without writing anything is a failure, not an empty answer', async () => {
+    // Seen with Claude Sonnet through OpenRouter: the whole allowance went on hidden reasoning.
+    const parts: LanguageModelV4StreamPart[] = [
+      { type: 'reasoning-start', id: 'r' },
+      { type: 'reasoning-delta', id: 'r', delta: 'thinking…' },
+      { type: 'reasoning-end', id: 'r' },
+      {
+        type: 'finish',
+        finishReason: { unified: 'length', raw: 'length' },
+        usage: {
+          inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+          outputTokens: { total: 16000, text: 0, reasoning: 16000 },
+        },
+      } as LanguageModelV4StreamPart,
+    ];
+    const lm = new MockLanguageModelV4({ doStream: { stream: convertArrayToReadableStream(parts) } });
+    const { gw, credits, usage } = setup({ lm: () => lm });
+    await expect(collect(gw.stream(req()))).rejects.toMatchObject({ code: 'service_unavailable' });
+    expect(credits.calls.at(-1)).toEqual({ op: 'release' });
+    expect(usage[0]).toMatchObject({ outcome: 'failed', credits: 0 });
+  });
+
   describe('Auto fallback', () => {
     // Long enough for Auto's "balanced" list, which starts with Claude Sonnet (2 credits).
     const long = [{ role: 'user' as const, content: 'Plan a launch. '.repeat(30) }];
