@@ -226,8 +226,9 @@ function applyChanges(b: SampleBrief, changes: string[]): SampleBrief {
       /\b(?:remove|delete|drop)\s+(?:the\s+)?([a-z' -]{2,28}?)\s*(?:page|screen|section)?(?=\s+(?:and|too)\b|[,.;]|$)/gi,
     )) {
       const nm = m[1]!.trim().toLowerCase();
-      const left = b.pages.filter((p) => !p.name.toLowerCase().includes(nm));
-      if (left.length >= 2) b.pages = left;
+      // Home always stays: it is the top of the site, not a page that can go.
+      const left = b.pages.filter((p) => /^home$/i.test(p.name) || !p.name.toLowerCase().includes(nm));
+      if (left.length >= 1) b.pages = left;
     }
     b.assumptions = [...b.assumptions, `Updated as you asked: ${c.replace(/\s+/g, ' ').slice(0, 120)}`];
   }
@@ -341,11 +342,14 @@ export function onlyPages(text: string): string[] | null {
     return words.length > 1 && words.every((w) => ONE.test(w)) ? words : [n];
   });
   names.splice(0, names.length, ...split);
-  if (!names.length || names.length > 8) return null;
+  if (!names.length) return null;
   if (names.some((n) => n.split(' ').length > 3 || n.length > 28)) return null;
   const aboutPages = /\b(?:pages?|screens?|sections?|tabs?)\b/i.test(t);
   if (!aboutPages && !names.every((n) => PAGE_WHAT.some(([re]) => re.test(n)))) return null;
-  const out = [...new Set(names.map((n) => title(n.toLowerCase())))];
+  const out = [...new Set(names.map((n) => (/^faqs?$/i.test(n) ? 'FAQ' : title(n.toLowerCase()))))].slice(
+    0,
+    8,
+  );
   return out.length ? out : null;
 }
 

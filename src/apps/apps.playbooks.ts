@@ -178,7 +178,7 @@ export const PLAYBOOKS: Playbook[] = [
     id: 'restaurant',
     label: 'Restaurant',
     match:
-      /\brestaurant|\bpizza|\bburger|\bgrill|\bbistro|\bdiner|\bfood\b|\bkitchen|\bcatering|\bsushi|\bbar\b|\bbbq|\bsteak/i,
+      /\brestaurant|\bres?t[au]{1,3}r[ae]nt|\bpizza|\bburger|\bgrill|\bbistro|\bdiner|\bfood\b|\bkitchen|\bcatering|\bsushi|\bbar\b|\bbbq|\bsteak/i,
     summary: (n) => `${n} serves honest, seasonal food made from scratch in a warm, welcoming room.`,
     audience: 'Locals and visitors looking for a relaxed, delicious meal',
     goal: 'Book a table or order a meal',
@@ -705,7 +705,7 @@ export const PLAYBOOKS: Playbook[] = [
     id: 'education',
     label: 'Course, school or tutoring',
     match:
-      /\bcourse|\bschool|\btutor|\bclasses\b|\blearn|\bacademy|\bcollege|\bteacher|\blesson|\bworkshop|\bbootcamp|\bstudents?\b/i,
+      /\bcourses?\b|\bschool|\btutor|\bclasses\b|\blearning (?:centre|center)|\btuition|\bacademy|\bcollege|\bteacher|\blesson|\bworkshop|\bbootcamp|\bstudents?\b/i,
     summary: (n) =>
       `${n} offers friendly, practical lessons that help students learn faster and with confidence.`,
     audience: 'Students and parents looking for clear, trustworthy teaching',
@@ -887,7 +887,8 @@ export const PLAYBOOKS: Playbook[] = [
   {
     id: 'event',
     label: 'Event or wedding',
-    match: /\bwedding|\bevent|\bconference|\bparty|\bfestival|\bbirthday|\bmeetup|\bsummit|\bconcert|\bgala/i,
+    match:
+      /\bwedding|\bevents?\b|\bconference|(?<!-)\bpart(?:y|ies)\b|\bfestival|\bbirthday|\bmeetup|\bsummit|\bconcert|\bgala/i,
     summary: (n) =>
       `${n} is the home for everything guests need to know, from the date and place to the schedule.`,
     audience: 'Guests who want the details, the schedule and a simple way to reply',
@@ -1272,7 +1273,26 @@ export const PLAYBOOKS: Playbook[] = [
   },
 ];
 
-const ORDER = ['bakery','restaurant','blog','wellness','salon','medical','realestate','travel','trades','event','nonprofit','education','portfolio','personal','tech','shop','business','general'];
+const ORDER = [
+  'bakery',
+  'restaurant',
+  'blog',
+  'wellness',
+  'salon',
+  'medical',
+  'realestate',
+  'travel',
+  'trades',
+  'event',
+  'nonprofit',
+  'education',
+  'portfolio',
+  'personal',
+  'tech',
+  'shop',
+  'business',
+  'general',
+];
 PLAYBOOKS.sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id));
 
 export const playbookById = (id?: string | null): Playbook =>
@@ -1280,8 +1300,20 @@ export const playbookById = (id?: string | null): Playbook =>
 
 /** The kind of site a request points to, from its own words (the planner also chooses and may override). */
 export function playbookFor(text: string): Playbook {
+  // The format of the site decides first ("a food blog" is a blog, "an online store for cakes" is a shop),
+  // unless it only comes up as an extra ("a bakery website with a blog").
+  const main = text.split(/\b(?:with|including|plus|and also|that has|having)\b/i)[0] ?? text;
+  const format = FORMATS.find(([, re]) => re.test(main))?.[0];
+  if (format) return playbookById(format);
   return PLAYBOOKS.find((p) => p.id !== 'general' && p.match.test(text)) ?? playbookById('general');
 }
+
+const FORMATS: [string, RegExp][] = [
+  ['personal', /\bresume\b|\bcv\b|\bpersonal (?:site|website|page)/i],
+  ['portfolio', /\bportfolio/i],
+  ['blog', /\bblog|\bmagazine|\bpodcast|\bnewsletter/i],
+  ['shop', /\bonline\s+(?:shop|store|boutique)|\be-?commerce/i],
+];
 
 /** One line per kind for the planner to choose from. */
 export const playbookCatalogue = () =>

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BUILD_SYSTEM, BuildParser, buildPrompt, planFidelity } from '../apps/apps.logic.js';
 import { onlyPages, sampleBrief, sampleBuild } from './demo-app.js';
+import { playbookFor } from '../apps/apps.playbooks.js';
 
 const build = (request: string, change?: string) => {
   const brief = sampleBrief('website', change ? `${request}\n\nChange wanted: ${change}` : request);
@@ -192,5 +193,30 @@ describe('what goes inside each page follows the pages', () => {
     expect(b.pages.map((p) => p.name)).toEqual(['Home', 'Classes', 'Contact']);
     expect(b.sections?.map((s) => s.page)).toEqual(['Home', 'Classes', 'Contact']);
     expect(b.sections?.[1]?.blocks).toEqual(['Timetable with prices']);
+  });
+});
+
+describe('edge cases found in testing', () => {
+  it('reads the format of the site before its subject', () => {
+    const kind = (t: string) => playbookFor(t).id;
+    expect(kind('a food blog')).toBe('blog');
+    expect(kind('a restaurant blog')).toBe('blog');
+    expect(kind('wedding photography portfolio')).toBe('portfolio');
+    expect(kind('an online store for cakes')).toBe('shop');
+    expect(kind('a bakery selling cakes')).toBe('bakery');
+    expect(kind('a bakery website with a blog')).toBe('bakery');
+    expect(kind('a SaaS with third-party integrations')).toBe('tech');
+    expect(kind('resturant website')).toBe('restaurant');
+  });
+  it('never removes Home, but lets every other page go', () => {
+    const pages = (c: string) =>
+      sampleBrief('website', `a bakery website\n\nChange wanted: ${c}`).pages.map((p) => p.name);
+    expect(pages('remove home')[0]).toBe('Home');
+    expect(pages('only home and contact; remove the contact page')).toEqual(['Home']);
+  });
+  it('keeps the first 8 when more pages are asked for', () => {
+    const got = onlyPages('only home, about, contact, menu, gallery, blog, shop, faq, team, pricing');
+    expect(got).toHaveLength(8);
+    expect(got).toContain('FAQ');
   });
 });

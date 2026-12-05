@@ -8709,6 +8709,24 @@
           "what"
         ]
       },
+      "BriefSectionDto": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "string"
+          },
+          "blocks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "page",
+          "blocks"
+        ]
+      },
       "BriefColorDto": {
         "type": "object",
         "properties": {
@@ -8739,6 +8757,14 @@
           },
           "style": {
             "type": "string"
+          },
+          "fonts": {
+            "type": "string",
+            "description": "serif, sans, rounded or mono"
+          },
+          "layout": {
+            "type": "string",
+            "description": "split, center, left-visual or poster"
           }
         },
         "required": [
@@ -8772,6 +8798,16 @@
             "type": "array",
             "items": {
               "type": "string"
+            }
+          },
+          "type": {
+            "type": "string",
+            "description": "The kind of site, e.g. bakery"
+          },
+          "sections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BriefSectionDto"
             }
           },
           "look": {
