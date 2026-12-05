@@ -144,12 +144,29 @@ export async function createMemoryApp(opts: MemoryAppOptions = {}): Promise<INes
     'gpt-mini': process.env.OPENAI_GPT_MINI_MODEL || 'gpt-4o-mini',
   };
   const realKey = !!process.env.OPENAI_API_KEY;
+  // Claude Sonnet (what Websites & apps use) through Anthropic directly or through OpenRouter.
+  const anthropicKey = !!process.env.ANTHROPIC_API_KEY;
+  const openrouterKey = !!process.env.OPENROUTER_API_KEY;
+  const claudeModels: Record<string, { direct: string; openrouter: string }> = {
+    'claude-sonnet': {
+      direct: process.env.ANTHROPIC_SONNET_MODEL || 'claude-sonnet-5-5',
+      openrouter: process.env.OPENROUTER_SONNET_MODEL || 'anthropic/claude-sonnet-5.5',
+    },
+  };
   await store.AiModel.create(
-    MODEL_SEED.map((m) =>
-      realKey && openaiModels[m.key]
-        ? { ...m, providerModelId: openaiModels[m.key], status: 'live' }
-        : { ...m, providerModelId: '', status: 'hidden' },
-    ),
+    MODEL_SEED.map((m) => {
+      if (realKey && openaiModels[m.key])
+        return { ...m, providerModelId: openaiModels[m.key], status: 'live' };
+      const claude = claudeModels[m.key];
+      if (claude && (anthropicKey || openrouterKey))
+        return {
+          ...m,
+          providerModelId: anthropicKey ? claude.direct : '',
+          openrouterModelId: openrouterKey ? claude.openrouter : '',
+          status: 'live',
+        };
+      return { ...m, providerModelId: '', status: 'hidden' };
+    }),
   );
   const credits = new FakeCredits(0, store.CreditEntry);
 
@@ -211,8 +228,13 @@ export async function createMemoryApp(opts: MemoryAppOptions = {}): Promise<INes
         load: [
           () => ({
             NODE_ENV: 'development',
-            AI_DEMO: !process.env.OPENAI_API_KEY,
+            AI_DEMO:
+              !process.env.OPENAI_API_KEY &&
+              !process.env.ANTHROPIC_API_KEY &&
+              !process.env.OPENROUTER_API_KEY,
             OPENAI_API_KEY: process.env.OPENAI_API_KEY,
+            ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
+            OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY,
             STORAGE_DRIVER: 'memory',
             APP_URL: opts.appUrl ?? 'http://localhost:3000',
           }),

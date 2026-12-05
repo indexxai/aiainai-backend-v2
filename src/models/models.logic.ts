@@ -118,11 +118,31 @@ export const BEST_PREFERENCE = [
   'claude-haiku',
 ] as const;
 
-export function pickBest(servable: ModelInfo[], plan: Plan, tried?: readonly string[]): ModelInfo | null {
+/**
+ * "Builder": for Websites & apps. Claude Sonnet writes the best front-end code for the cost, so it goes
+ * first, then Claude Opus; other models are used only when no Claude model can answer (no key, an
+ * outage), so a build never simply fails.
+ */
+export const BUILDER = 'builder';
+export const BUILDER_PREFERENCE = [
+  'claude-sonnet',
+  'claude-opus',
+  'gpt',
+  'gemini-pro',
+  'claude-haiku',
+  'gpt-mini',
+] as const;
+
+export function pickBest(
+  servable: ModelInfo[],
+  plan: Plan,
+  tried?: readonly string[],
+  preference: readonly string[] = BEST_PREFERENCE,
+): ModelInfo | null {
   const candidates = servable.filter(
     (m) => m.kind === 'text' && m.autoEligible && allowedOn(m, plan) && !tried?.includes(m.key),
   );
-  for (const key of BEST_PREFERENCE) {
+  for (const key of preference) {
     const hit = candidates.find((m) => m.key === key);
     if (hit) return hit;
   }

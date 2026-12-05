@@ -286,7 +286,7 @@ describe('apps over HTTP', () => {
     const prompt = String(seen.at(-1)!.messages[0]!.content);
     expect(prompt).toContain('Approved plan');
     expect(prompt).toContain('Book a table');
-    expect(seen.at(-1)!.model).toBe('best');
+    expect(seen.at(-1)!.model).toBe('builder');
     await send(b, 'post', `/apps/${id}/plan`, { request: 'hack' }).expect(404);
     await send(b, 'put', `/apps/${id}/brief`, planAnswer).expect(404);
   });
