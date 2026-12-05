@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { playbookCatalogue } from './apps.playbooks.js';
 
 /**
  * The plan Jack writes before any code: what is being made, for whom, and how it should look,
@@ -18,8 +19,22 @@ export const briefSchema = z.object({
     .max(8)
     .describe('The pages or screens, each with what the person sees there'),
   features: z.array(text(160)).min(1).max(8).describe('Things people can do, in plain words'),
+  type: text(30)
+    .optional()
+    .describe('The kind of site or app, chosen from the list in the instructions (its id), e.g. "bakery"'),
+  sections: z
+    .array(z.object({ page: text(40), blocks: z.array(text(80)).min(1).max(8) }))
+    .max(8)
+    .optional()
+    .describe(
+      'For each page, the blocks inside it in order, in plain words, e.g. Home: Hero with order button; Today’s bakes',
+    ),
   look: z.object({
     mood: text(160).describe('The feeling of the design, e.g. "warm, friendly and a little playful"'),
+    fonts: text(40).optional().describe('The type feel: serif, sans, rounded or mono'),
+    layout: text(60)
+      .optional()
+      .describe('How the top of the page is composed: split, center, left-visual or poster'),
     colors: z
       .array(z.object({ name: text(30), hex }))
       .min(2)
@@ -44,6 +59,9 @@ How to write it:
 - Use everyday words only. Never use these or similar technical words: ${WORDS_TO_AVOID}. Say "pages" or "screens", "things people can do", "how it looks".
 - Decide for them. Fill every gap with a sensible, popular choice for this kind of project and list those choices under "assumptions" so they can correct you. Do not interrogate them.
 - "questions" is only for facts nobody could guess (the real business name, a phone number, opening hours), at most 3, each short and friendly, and the project must still be buildable without answers (Jack will use believable examples).
+- Analyse the request before you write the plan, in this order. First, what kind of business or idea is this, and what do people who visit one of these expect to find? Choose "type" from the list below (the id; for a phone app use "app"). Second, which pages or screens does THIS idea need, and which blocks go inside each one ("sections"), as someone who has built many sites of this kind would know. Third, which mood, colours, fonts and top-of-page layout suit this audience (not a default): fill "look.fonts" (serif, sans, rounded or mono) and "look.layout" (split, center, left-visual or poster).
+- Kinds of site you know well (choose the closest id for "type"):
+${playbookCatalogue()}
 - Think like a designer: choose a mood and 3 to 5 colours that suit the audience and the business (give each a simple name and a hex code), and describe the style in plain words.
 - THE PAGES ARE THE PERSON'S DECISION. If they name the pages or screens they want ("only home and contact", "home, menu and contact"), the plan has EXACTLY those and nothing else: do not add "how it works", "about", "testimonials" or any page they did not name, and do not rename them. When they say "only", "just" or "no X", obey literally. Only when they name no pages, choose them yourself, and choose for THIS idea, not a generic template: a bakery needs a menu and ordering, a blog needs posts and an about page, a portfolio needs work and contact, a shop needs products. Usually 3 to 5 pages for a website (never pad it to look bigger) and 3 to 5 screens with a bottom menu for a phone app.
 - Make every plan different: the summary, features, content and mood must come from the specific business and the words the person used (its name, city, products, tone), never from a template that would fit any business.
@@ -72,7 +90,13 @@ export function briefText(b: Brief): string {
     `What people should do: ${b.goal}`,
     `Pages or screens:\n${bullets(b.pages.map((p) => `${p.name}: ${p.what}`))}`,
     `Things people can do:\n${bullets(b.features)}`,
+    b.type ? `Kind of site: ${b.type}` : '',
+    b.sections?.length
+      ? `Blocks inside each page, in order:\n${bullets(b.sections.map((x) => `${x.page}: ${x.blocks.join('; ')}`))}`
+      : '',
     `Look and feel: ${b.look.mood}. ${b.look.style}`,
+    b.look.fonts ? `Fonts: ${b.look.fonts}` : '',
+    b.look.layout ? `Top of the page: ${b.look.layout}` : '',
     `Colours: ${b.look.colors.map((c) => `${c.name} ${c.hex}`).join(', ')}`,
     b.content.length ? `Content to write as examples:\n${bullets(b.content)}` : '',
     b.assumptions.length ? `Choices already made for the person:\n${bullets(b.assumptions)}` : '',

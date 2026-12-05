@@ -4,6 +4,8 @@
  * believable and follow the same formats. Never used in production (demo mode is refused there).
  */
 
+import { playbookById, playbookFor, type Playbook } from '../apps/apps.playbooks.js';
+
 export interface SampleBrief {
   name: string;
   summary: string;
@@ -11,7 +13,15 @@ export interface SampleBrief {
   goal: string;
   pages: { name: string; what: string }[];
   features: string[];
-  look: { mood: string; colors: { name: string; hex: string }[]; style: string };
+  type?: string;
+  sections?: { page: string; blocks: string[] }[];
+  look: {
+    mood: string;
+    colors: { name: string; hex: string }[];
+    style: string;
+    fonts?: string;
+    layout?: string;
+  };
   content: string[];
   assumptions: string[];
   questions: string[];
@@ -109,6 +119,22 @@ const SHADES: [RegExp, string, string][] = [
   [/\b(?:yellow|gold)\b/i, 'Gold', '#eab308'],
   [/\b(?:teal|turquoise)\b/i, 'Teal', '#0d9488'],
   [/\b(?:black|dark)\b/i, 'Night', '#111114'],
+  [/\b(?:light|white|bright)\s+(?:theme|background|mode|look)\b/i, 'Snow', '#fbfbfa'],
+];
+const FONT_WORDS: [RegExp, string][] = [
+  [/\b(?:serif|classic|elegant|traditional)\s+(?:font|type|typeface|text)|\bserif\b/i, 'serif'],
+  [/\b(?:rounded|friendly|bubbly)\s+(?:font|type|typeface)/i, 'rounded'],
+  [/\b(?:mono(?:space)?|code|techy|technical)\s+(?:font|type|typeface)/i, 'mono'],
+  [/\b(?:sans|modern|clean|simple)(?:[- ]serif)?\s+(?:font|type|typeface)/i, 'sans'],
+];
+const LAYOUT_WORDS: [RegExp, string][] = [
+  [
+    /\b(?:cent(?:er|re|ered|red)|middle)\b.*\b(?:hero|header|top|intro|headline)|\b(?:hero|header|top|intro|headline)\b.*\bcent(?:er|re|ered|red)/i,
+    'center',
+  ],
+  [/\bposter\b|\bbig(?:ger)?\s+headline|\bhuge\s+(?:headline|title)/i, 'poster'],
+  [/\b(?:picture|image|visual|photo)s?\s+(?:on\s+)?(?:the\s+)?left|\bflip\b.*\bhero/i, 'left-visual'],
+  [/\bsplit\b.*\b(?:hero|header|top)|\b(?:hero|header|top)\b.*\bsplit/i, 'split'],
 ];
 const MOODS: [RegExp, string][] = [
   [/playful|fun|friendly/i, 'playful, bright and fun'],
@@ -155,19 +181,24 @@ function applyChanges(b: SampleBrief, changes: string[]): SampleBrief {
     const shade = SHADES.find(([re]) => re.test(c));
     if (shade) {
       const [, name, hex] = shade;
-      const dark = name === 'Night';
+      const dark = name === 'Night' || name === 'Snow';
       const colors = b.look.colors.map((x) => ({ ...x }));
       if (dark) colors[0] = { name, hex };
       else colors[1] = { name, hex };
       b.look = { ...b.look, colors, style: `${b.look.style}. Main colour is now ${name.toLowerCase()}` };
     }
     if (!shade && !renamed && /\b(?:theme|colou?rs?|palette|look)\b/i.test(c)) {
-      const all = [...PALETTES.map((p) => p.colors), DEFAULT_PALETTE.colors];
+      const own = b.type ? playbookById(b.type).palettes.map((x) => x.colors) : [];
+      const all = [...own, ...PALETTES.map((p) => p.colors), DEFAULT_PALETTE.colors];
       const now = b.look.colors[1]?.hex;
       const at = all.findIndex((cols) => cols[1]?.[1] === now);
       const next = all[(at + 1) % all.length]!;
       b.look = { ...b.look, colors: next.map(([name, hex]) => ({ name, hex })) };
     }
+    const font = FONT_WORDS.find(([re]) => re.test(c));
+    if (font) b.look = { ...b.look, fonts: font[1] };
+    const layout = LAYOUT_WORDS.find(([re]) => re.test(c));
+    if (layout) b.look = { ...b.look, layout: layout[1] };
     const mood = MOODS.find(([re]) => re.test(c));
     if (mood) b.look = { ...b.look, mood: mood[1] };
     const only = onlyPages(c);
@@ -182,7 +213,8 @@ function applyChanges(b: SampleBrief, changes: string[]): SampleBrief {
     for (const m of c.matchAll(
       /\badd(?:\s+(?:a|an|the))?\s+([a-z' -]{2,28}?)\s*(?:page|screen|section|tab)?(?=\s+(?:and|with|too|please|to)\b|[,.;]|$)/gi,
     )) {
-      const nm = title(m[1]!.trim());
+      const raw = m[1]!.trim();
+      const nm = /^faqs?$/i.test(raw) ? 'FAQ' : title(raw);
       if (nm && !b.pages.some((p) => p.name.toLowerCase() === nm.toLowerCase()))
         b.pages = [
           ...b.pages.slice(0, -1),
@@ -213,13 +245,18 @@ export function parsePlan(text: string): Partial<SampleBrief> | null {
   const block = /^Pages or screens:\n((?:- .+\n?)+)/m.exec(t)?.[1];
   const out: Partial<SampleBrief> = {};
   if (name) out.name = name;
+  const type = /^Kind of site: ([a-z]+)\s*$/m.exec(t)?.[1];
+  if (type) out.type = type;
+  const fonts = /^Fonts: ([a-z]+)\s*$/m.exec(t)?.[1];
+  const layout = /^Top of the page: ([a-z-]+)\s*$/m.exec(t)?.[1];
   const cols = colours
     ?.split(/,\s*/)
     .map((c) => /^(.*?)\s+(#[0-9a-f]{6})$/i.exec(c.trim()))
     .filter((m): m is RegExpExecArray => !!m)
     .map((m) => ({ name: m[1]!, hex: m[2]!.toLowerCase() }));
   const [mood, ...style] = (look ?? '').split(/\.\s+/);
-  if (cols?.length || mood) out.look = { mood: mood ?? '', colors: cols ?? [], style: style.join('. ') };
+  if (cols?.length || mood)
+    out.look = { mood: mood ?? '', colors: cols ?? [], style: style.join('. '), fonts, layout };
   const pages = block
     ?.split('\n')
     .map((l) => /^- ([^:]+): (.*)$/.exec(l.trim()))
@@ -241,21 +278,40 @@ export function sampleBrief(
   if (prev) {
     if (prev.name) brief.name = prev.name;
     if (prev.pages) brief.pages = prev.pages;
+    if (prev.type) brief.type = prev.type;
     if (prev.look) {
       brief.look = {
         mood: prev.look.mood || brief.look.mood,
         colors: prev.look.colors.length ? prev.look.colors : brief.look.colors,
         style: prev.look.style || brief.look.style,
+        fonts: prev.look.fonts || brief.look.fonts,
+        layout: prev.look.layout || brief.look.layout,
       };
     }
     if (prev.name) brief.questions = [];
   }
-  return rest.length
+  const out = rest.length
     ? applyChanges(
         brief,
         rest.flatMap((r) => r.split(/;\s+/)),
       )
     : brief;
+  return syncSections(out);
+}
+
+/** Keeps "what goes inside each page" in step with the pages, after pages were added or removed. */
+function syncSections(b: SampleBrief): SampleBrief {
+  if (!b.type) return b;
+  const pb = playbookById(b.type);
+  const low = (x: string) => x.toLowerCase();
+  b.sections = b.pages.map((pg) => ({
+    page: pg.name,
+    blocks: b.sections?.find((x) => low(x.page) === low(pg.name))?.blocks ??
+      pb.pages.find((x) => low(x.name) === low(pg.name))?.sections ?? [
+        pg.what.length > 3 ? pg.what.slice(0, 80) : 'Content for this page',
+      ],
+  }));
+  return b;
 }
 
 const PAGE_WORDS = /\b(?:pages?|screens?|sections?|tabs?)\b/gi;
@@ -278,6 +334,13 @@ export function onlyPages(text: string): string[] | null {
         .trim(),
     )
     .filter(Boolean);
+  const ONE =
+    /^(?:home|about|contact|menu|gallery|blog|posts|shop|services|pricing|faq|classes|courses|team|reviews|portfolio|work|projects|schedule|events|booking|treatments|listings|stays|rooms)$/i;
+  const split = names.flatMap((n) => {
+    const words = n.split(/\s+/);
+    return words.length > 1 && words.every((w) => ONE.test(w)) ? words : [n];
+  });
+  names.splice(0, names.length, ...split);
   if (!names.length || names.length > 8) return null;
   if (names.some((n) => n.split(' ').length > 3 || n.length > 28)) return null;
   const aboutPages = /\b(?:pages?|screens?|sections?|tabs?)\b/i.test(t);
@@ -294,6 +357,10 @@ const PAGE_WHAT: [RegExp, string][] = [
   [/gallery|work|portfolio|projects?/i, 'A grid of pictures and examples'],
   [/blog|posts?|articles?|news/i, 'The latest posts, newest first'],
   [/faq|questions/i, 'Quick answers to common questions'],
+  [/classes|courses|schedule|timetable/i, 'What is on, with times and prices'],
+  [/treatments|listings|stays|rooms|events/i, 'What is on offer, with clear details'],
+  [/team|people|staff/i, 'The people behind it'],
+  [/booking|book|reservations?/i, 'A simple way to book'],
   [/shop|products?|store/i, 'Products to browse and order'],
   [/services?|offer/i, 'The main things people can get, as simple cards'],
 ];
@@ -396,6 +463,7 @@ interface ArchCopy {
   display: string;
 }
 const SERIF = '"Iowan Old Style","Palatino Linotype",Georgia,serif';
+const MONO = 'ui-monospace,SFMono-Regular,Menlo,Consolas,monospace';
 const SANS = 'system-ui,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif';
 const ROUND = 'ui-rounded,"SF Pro Rounded",Nunito,system-ui,sans-serif';
 const ARCH_COPY: Record<Arch, ArchCopy> = {
@@ -504,6 +572,32 @@ const ARCH_COPY: Record<Arch, ArchCopy> = {
   },
 };
 
+const hashOf = (text: string) => {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return (h >>> 0) & 0x7fffffff;
+};
+const DEFAULT_NAME: Record<string, string> = {
+  bakery: 'My Bakery',
+  restaurant: 'My Restaurant',
+  blog: 'My Blog',
+  portfolio: 'My Portfolio',
+  shop: 'My Shop',
+  wellness: 'My Studio',
+  salon: 'My Salon',
+  tech: 'My Product',
+  business: 'My Business',
+  education: 'My Academy',
+  realestate: 'My Properties',
+  medical: 'My Clinic',
+  event: 'Our Event',
+  nonprofit: 'My Cause',
+  travel: 'My Stay',
+  trades: 'My Company',
+  personal: 'My Site',
+  general: 'My Project',
+};
+
 function baseBrief(kind: 'website' | 'mobile', request: string): SampleBrief {
   const text = request.trim().replace(/\s+/g, ' ');
   const called =
@@ -512,7 +606,7 @@ function baseBrief(kind: 'website' | 'mobile', request: string): SampleBrief {
     /\b(?:for|about)\s+(?:my |our |a |an |the )?([a-z0-9' -]{3,32}?)(?:\s+(?:with|that|where|and|so)\b|[,.]|$)/i.exec(
       text,
     )?.[1];
-  const arch = kind === 'mobile' ? 'general' : archetypeOf(text);
+  const pb: Playbook = kind === 'mobile' ? playbookById('general') : playbookFor(text);
   const typed = /\b([a-z][a-z' -]{2,22}?)\s+(?:web\s?site|site|blog|portfolio|shop|store)\b/i
     .exec(text)?.[1]
     ?.split(/\s+/)
@@ -523,43 +617,37 @@ function baseBrief(kind: 'website' | 'mobile', request: string): SampleBrief {
         ),
     )
     .join(' ');
-  const LABEL: Record<string, string> = {
-    bakery: 'My Bakery',
-    restaurant: 'My Restaurant',
-    blog: 'My Blog',
-    portfolio: 'My Portfolio',
-    shop: 'My Shop',
-    wellness: 'My Studio',
-    tech: 'My Product',
-    general: 'My Project',
-  };
-  const guess = forWhat ? title(forWhat.trim()) : typed && typed.length > 2 ? title(typed) : LABEL[arch]!;
+  const guess = forWhat
+    ? title(forWhat.trim())
+    : typed && typed.length > 2
+      ? title(typed)
+      : DEFAULT_NAME[pb.id]!;
   const base = called ?? guess;
   const name = (called ? base : kind === 'mobile' ? `${base} App` : base).slice(0, 60);
-  const PAL: Partial<Record<string, number>> = { restaurant: 3, blog: 4, shop: 5 };
-  const pal =
-    kind === 'mobile'
-      ? (PALETTES.find((p) => p.match.test(text)) ?? DEFAULT_PALETTE)
-      : arch === 'bakery'
-        ? PALETTES[0]!
-        : arch === 'wellness'
-          ? PALETTES[1]!
-          : arch === 'portfolio'
-            ? PALETTES[2]!
-            : arch === 'tech' || arch === 'general'
-              ? (PALETTES.find((p) => p.match.test(text)) ?? DEFAULT_PALETTE)
-              : PALETTES[PAL[arch]!]!;
   const phone = kind === 'mobile';
-  const ac = ARCH_COPY[arch];
+  const h = hashOf(text.toLowerCase());
+  const pal = phone ? (PALETTES.find((p) => p.match.test(text)) ?? DEFAULT_PALETTE) : null;
+  const look = pal
+    ? { mood: pal.mood, colors: pal.colors.map(([n, hex]) => ({ name: n, hex })), style: pal.style }
+    : (() => {
+        const one = pb.palettes[h % pb.palettes.length]!;
+        return {
+          mood: one.mood,
+          colors: one.colors.map(([n, hex]) => ({ name: n, hex })),
+          style: pb.style,
+          fonts: pb.fonts[(h >> 4) % pb.fonts.length]!,
+          layout: pb.hero.layouts[(h >> 8) % pb.hero.layouts.length]!,
+        };
+      })();
   return {
     name,
     summary: phone
       ? `A simple, good-looking phone app for ${base.toLowerCase()}, so people can do what they came for in a few taps.`
-      : ac.summary(called ?? base),
+      : pb.summary(called ?? base),
     audience: phone
       ? 'People who are new to it and want a quick, clear answer on their phone or laptop'
-      : ac.audience,
-    goal: phone ? 'Open the app every day and finish the main task' : ac.goal,
+      : pb.audience,
+    goal: phone ? 'Open the app every day and finish the main task' : pb.goal,
     pages: phone
       ? [
           { name: 'Welcome', what: 'A friendly start screen with one big button' },
@@ -567,18 +655,15 @@ function baseBrief(kind: 'website' | 'mobile', request: string): SampleBrief {
           { name: 'Browse', what: 'A list of everything, with search' },
           { name: 'Profile', what: 'Settings and personal details' },
         ]
-      : ARCH_PAGES[arch].map(([name, what]) => ({ name, what })),
+      : pb.pages.map((g) => ({ name: g.name, what: g.what })),
     features: phone
       ? ['See today at a glance', 'Add something new in two taps', 'Find anything with search']
-      : ac.features,
-    look: {
-      mood: pal.mood,
-      colors: pal.colors.map(([n, hex]) => ({ name: n, hex })),
-      style: pal.style,
-    },
+      : pb.features,
+    ...(phone ? {} : { type: pb.id, sections: pb.pages.map((g) => ({ page: g.name, blocks: g.sections })) }),
+    look,
     content: ['Example names, prices and reviews you can replace later'],
     assumptions: [
-      'I picked colours and a style that suit this kind of project',
+      `I picked colours, fonts and a layout that suit ${phone ? 'this kind of app' : `a ${pb.label.toLowerCase()}`}`,
       'Everything is shown in your own language, with example text for now',
     ],
     questions: called ? [] : ['What is the real name of your business or project?'],
@@ -606,6 +691,14 @@ interface Parsed {
   colors: string[];
   request: string;
   kind?: string;
+  fonts?: string;
+  layout?: string;
+  seed?: string;
+  headline?: string;
+  cta?: string;
+  radius?: number;
+  btn?: string;
+  h1size?: string;
 }
 
 function parsePrompt(user: string): Parsed {
@@ -627,6 +720,13 @@ function parsePrompt(user: string): Parsed {
     features: block('Things people can do'),
     colors: hexes,
     request,
+    kind:
+      line('Kind of site')
+        .toLowerCase()
+        .replace(/[^a-z]/g, '') || undefined,
+    fonts: line('Fonts').toLowerCase() || undefined,
+    layout: line('Top of the page').toLowerCase() || undefined,
+    seed: /Variation seed: ([a-z0-9]+)/i.exec(user)?.[1],
   };
 }
 
@@ -677,11 +777,16 @@ type PageKind =
   | 'faq'
   | 'reviews'
   | 'services'
+  | 'team'
   | 'generic';
 const PAGE_KINDS: [PageKind, RegExp][] = [
   ['contact', /contact|get in touch|reach|book|reserv|visit us|find us/i],
   ['about', /about|story|team|who we are|our/i],
-  ['menu', /menu|classes|schedule|timetable/i],
+  [
+    'menu',
+    /menu|classes|schedule|timetable|listings?|stays?|rooms?|properties|courses?|experience|programme|program\b|rentals?/i,
+  ],
+  ['team', /^(?:our\s+)?(?:team|people|staff|doctors?|stylists?)$/i],
   ['pricing', /pric|plans?|rates?|packages?/i],
   ['gallery', /gallery|work|portfolio|projects?|case stud/i],
   ['posts', /blog|posts?|articles?|news|journal|stories|writing/i],
@@ -698,6 +803,37 @@ const slugOf = (name: string) =>
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '') || 'page';
 
+const MENU_LEAD: Record<string, string> = {
+  bakery: 'Made fresh, priced fairly. Ask us about anything you do not see.',
+  restaurant: 'Cooked to order. Tell us about any allergy and we will look after you.',
+  wellness: 'Every class is open to every level. Your first visit is on us.',
+  salon: 'Prices start from. Your stylist will confirm after a short chat.',
+  education: 'Small groups, clear outcomes and a free trial lesson.',
+  realestate: 'A few places we love right now. Ask for a viewing.',
+  travel: 'Prices per night, breakfast and taxes included.',
+  event: 'The plan for the day. Times may shift a little.',
+  personal: 'Where I have worked and what I learned.',
+};
+const PB_IDS = new Set([
+  'bakery',
+  'restaurant',
+  'blog',
+  'portfolio',
+  'shop',
+  'wellness',
+  'salon',
+  'tech',
+  'business',
+  'education',
+  'realestate',
+  'medical',
+  'event',
+  'nonprofit',
+  'travel',
+  'trades',
+  'personal',
+  'general',
+]);
 type Row = [string, string, string];
 const MENU: Partial<Record<Arch, Row[]>> = {
   bakery: [
@@ -791,9 +927,42 @@ const FAQS: [string, string][] = [
 
 function website(p: Parsed): string {
   const t = tokens(p.colors);
-  const arch = (p.kind as Arch | undefined) ?? archetypeOf(`${p.request} ${p.name} ${p.summary}`);
-  const copy = ARCH_COPY[arch];
-  const pages = (p.pages.length ? p.pages : ARCH_PAGES[arch].map(([n]) => n)).slice(0, 8);
+  const pb =
+    p.kind && PB_IDS.has(p.kind) ? playbookById(p.kind) : playbookFor(`${p.request} ${p.name} ${p.summary}`);
+  const arch = pb.id;
+  const seed = hashOf(p.seed ?? `${p.name}${p.request}`);
+  const fonts = p.fonts && ['serif', 'sans', 'rounded', 'mono'].includes(p.fonts) ? p.fonts : pb.fonts[0]!;
+  const layout =
+    p.layout && ['split', 'center', 'left-visual', 'poster'].includes(p.layout)
+      ? p.layout
+      : pb.hero.layouts[0]!;
+  const radius = p.radius ?? [10, 18, 28][seed % 3]!;
+  const btnR = p.btn ?? ['999px', '14px', '6px'][(seed >> 3) % 3]!;
+  const display = { serif: SERIF, sans: SANS, rounded: ROUND, mono: MONO }[fonts]!;
+  const bodyFont = fonts === 'mono' ? MONO : fonts === 'rounded' ? ROUND : SANS;
+  const copy = {
+    eyebrow: pb.hero.eyebrow,
+    h1: (n: string) => p.headline ?? pb.hero.h1.replace('{name}', n),
+    cta: p.cta ?? pb.hero.cta,
+    second: pb.hero.second,
+    audience: pb.audience,
+    goal: pb.goal,
+    features: pb.features,
+  };
+  const MENU_ROWS: Row[] =
+    pb.rows ??
+    (p.features.length ? p.features : pb.features).map((f): Row => [
+      f.split(/[.,;]/)[0]!.slice(0, 40),
+      f,
+      '',
+    ]);
+  const MONEY = MENU_ROWS.some((r) => r[2]);
+  const PRODUCT_ROWS = pb.products ?? PRODUCTS;
+  const POST_ROWS = pb.posts ?? POSTS;
+  const WORK_ROWS = pb.works ?? WORKS;
+  const PLAN_ROWS = pb.plans ?? PLANS;
+  const REVIEW_ROWS = pb.quotes ?? REVIEWS;
+  const pages = (p.pages.length ? p.pages : pb.pages.map((g) => g.name)).slice(0, 8);
   const rest = pages.filter((n) => !/^home$/i.test(n));
   const contact = rest.find((n) => kindOfPage(n) === 'contact');
   const idOf = (n: string) => (n === contact ? 'contact' : slugOf(n));
@@ -823,14 +992,18 @@ function website(p: Parsed): string {
   const body = (n: string, i: number): string => {
     switch (kindOfPage(n)) {
       case 'menu': {
-        const data = MENU[arch] ?? MENU.bakery!;
-        return sec(n, i, rows(data), 'Made fresh, priced fairly. Ask us about anything you do not see.');
+        return sec(
+          n,
+          i,
+          rows(MENU_ROWS, MONEY),
+          MENU_LEAD[arch] ?? 'Clear details, fair prices. Ask us about anything you do not see.',
+        );
       }
       case 'shop':
         return sec(
           n,
           i,
-          `<div class="grid">${PRODUCTS.map(
+          `<div class="grid">${PRODUCT_ROWS.map(
             ([a, b, c], k) =>
               `<article class="prod reveal" style="--d:${k * 60}ms"><div class="pic" style="--h:${k * 47}deg"></div><div class="pmeta"><b>${esc(a)}</b><span>${esc(b)}</span></div><div class="buy"><em>${esc(c)}</em><button class="btn ghost add" type="button">Add</button></div></article>`,
           ).join('')}</div><p class="cart reveal"><span id="cartn">0</span> in your basket</p>`,
@@ -840,7 +1013,7 @@ function website(p: Parsed): string {
         return sec(
           n,
           i,
-          `<div class="posts">${POSTS.map(
+          `<div class="posts">${POST_ROWS.map(
             ([a, b, c, d], k) =>
               `<article class="post reveal" style="--d:${k * 60}ms"><small>${esc(c)} · ${esc(d)} read</small><h3>${esc(a)}</h3><p>${esc(b)}</p><a href="#contact" class="more">Keep reading →</a></article>`,
           ).join('')}</div>`,
@@ -850,7 +1023,7 @@ function website(p: Parsed): string {
         return sec(
           n,
           i,
-          `<div class="mosaic">${WORKS.map(
+          `<div class="mosaic">${WORK_ROWS.map(
             ([a, b], k) =>
               `<figure class="tile reveal k${k}" style="--d:${k * 60}ms;--h:${k * 53}deg"><figcaption><small>${esc(b)}</small><b>${esc(a)}</b></figcaption></figure>`,
           ).join('')}</div>`,
@@ -860,7 +1033,7 @@ function website(p: Parsed): string {
         return sec(
           n,
           i,
-          `<div class="grid">${PLANS.map(
+          `<div class="grid">${PLAN_ROWS.map(
             ([a, b, c, d], k) =>
               `<article class="card plan reveal${k === 1 ? ' pop' : ''}" style="--d:${k * 70}ms"><h3>${esc(a)}</h3><p class="price"><b>${esc(b)}</b>/month</p><p>${esc(c)}</p><ul>${d.map((x) => `<li>${esc(x)}</li>`).join('')}</ul><a class="btn ${k === 1 ? 'primary' : 'ghost'}" href="${target}">Choose ${esc(a)}</a></article>`,
           ).join('')}</div>`,
@@ -872,6 +1045,24 @@ function website(p: Parsed): string {
           i,
           cards(p.features.length ? p.features.slice(0, 6) : copy.features),
           'What you can count on.',
+        );
+      case 'team':
+        return sec(
+          n,
+          i,
+          `<div class="grid">${(
+            pb.team ?? [
+              ['Alex Morgan', 'Founder'],
+              ['Priya Shah', 'Lead'],
+              ['Tom Becker', 'Support'],
+            ]
+          )
+            .map(
+              ([a, b], k) =>
+                `<article class="card reveal" style="--d:${k * 70}ms"><div class="pic" style="--h:${k * 70}deg;margin-bottom:14px"></div><h3>${esc(a)}</h3><p>${esc(b)}</p></article>`,
+            )
+            .join('')}</div>`,
+          'The people who will look after you.',
         );
       case 'steps':
         return sec(
@@ -898,7 +1089,7 @@ function website(p: Parsed): string {
         return sec(
           n,
           i,
-          `<div class="grid">${REVIEWS.map(([q, a], k) => `<figure class="card quote reveal" style="--d:${k * 70}ms"><blockquote>${esc(q)}</blockquote><figcaption>${esc(a)}</figcaption></figure>`).join('')}</div>`,
+          `<div class="grid">${REVIEW_ROWS.map(([q, a], k) => `<figure class="card quote reveal" style="--d:${k * 70}ms"><blockquote>${esc(q)}</blockquote><figcaption>${esc(a)}</figcaption></figure>`).join('')}</div>`,
         );
       case 'about':
         return sec(
@@ -921,29 +1112,44 @@ function website(p: Parsed): string {
   };
   const sections = rest.map((n, i) => body(n, i)).join('\n');
 
+  const LISTY = ['bakery', 'restaurant', 'salon', 'education', 'realestate', 'travel', 'event'];
+  const TITLE: Record<string, [string, string]> = {
+    bakery: ['Today’s bakes', 'Fresh and ready'],
+    restaurant: ['Tonight', 'Cooked to order'],
+    salon: ['Popular today', 'Book your time'],
+    education: ['Next courses', 'Seats are limited'],
+    realestate: ['Just listed', 'Viewings this week'],
+    travel: ['Popular stays', 'Breakfast included'],
+    event: ['The plan', 'Times may shift'],
+  };
   const visual = (() => {
+    if (LISTY.includes(arch)) {
+      const m = MENU_ROWS.slice(0, 3);
+      const [h, sub] = TITLE[arch] ?? ['Popular', 'Ready for you'];
+      return `<div class="glass a"><b>${esc(h)}</b><span>${esc(sub)}</span><div class="mini">${m.map(([a, , c]) => `<p><span>${esc(a)}</span><em>${esc(c)}</em></p>`).join('')}</div></div><div class="glass b"><b>${pb.hours ? 'Open' : 'Say hello'}</b><span>${esc(pb.hours ?? 'We reply the same day')}</span></div><div class="glass c round">${pb.emoji}</div>`;
+    }
     switch (arch) {
-      case 'bakery':
-      case 'restaurant': {
-        const m = (MENU[arch] ?? MENU.bakery!).slice(0, 3);
-        return `<div class="glass a"><b>${arch === 'bakery' ? 'Today’s bakes' : 'Tonight'}</b><span>Fresh and ready</span><div class="mini">${m.map(([a, , c]) => `<p><span>${esc(a)}</span><em>${esc(c)}</em></p>`).join('')}</div></div><div class="glass b"><b>Open</b><span>Every day, 8 to 6</span></div><div class="glass c round">🥐</div>`;
-      }
       case 'blog':
-        return `<div class="glass a stack"><small>Newest</small><b>${esc(POSTS[0]![0])}</b><span>${esc(POSTS[0]![2])} read</span></div><div class="glass b"><b>${esc(POSTS[1]![0].slice(0, 28))}…</b></div><div class="glass c"><b>New every week</b></div>`;
+      case 'nonprofit':
+        return `<div class="glass a stack"><small>Newest</small><b>${esc(POST_ROWS[0]![0])}</b><span>${esc(POST_ROWS[0]![2])} · ${esc(POST_ROWS[0]![3])}</span></div><div class="glass b"><b>${esc(POST_ROWS[1]![0].slice(0, 28))}…</b></div><div class="glass c round">${pb.emoji}</div>`;
       case 'portfolio':
-        return `<div class="glass a mosaic-mini">${[0, 1, 2, 3].map((k) => `<i style="--h:${k * 60}deg"></i>`).join('')}</div><div class="glass b"><b>Selected work</b><span>2021 – now</span></div>`;
+      case 'trades':
+        return `<div class="glass a mosaic-mini">${[0, 1, 2, 3].map((k) => `<i style="--h:${k * 60}deg"></i>`).join('')}</div><div class="glass b"><b>${arch === 'trades' ? 'Free quote' : 'Selected work'}</b><span>${arch === 'trades' ? 'Reply within a day' : 'Open for projects'}</span></div>`;
       case 'shop':
-        return `<div class="glass a"><b>${esc(PRODUCTS[0]![0])}</b><span>${esc(PRODUCTS[0]![1])}</span><div class="pic" style="--h:10deg;height:110px;margin-top:14px"></div></div><div class="glass b"><b>${esc(PRODUCTS[1]![2])}</b><span>Free delivery</span></div><div class="glass c"><b>New in</b></div>`;
+        return `<div class="glass a"><b>${esc(PRODUCT_ROWS[0]![0])}</b><span>${esc(PRODUCT_ROWS[0]![1])}</span><div class="pic" style="--h:10deg;height:110px;margin-top:14px"></div></div><div class="glass b"><b>${esc(PRODUCT_ROWS[1]![2])}</b><span>Free delivery</span></div><div class="glass c"><b>New in</b></div>`;
       case 'wellness':
-        return `<div class="glass a rings"><i></i><i></i><i></i></div><div class="glass b"><b>Next class</b><span>Today, 18:30</span></div>`;
+      case 'medical':
+        return `<div class="glass a rings"><i></i><i></i><i></i></div><div class="glass b"><b>${arch === 'medical' ? 'Next free slot' : 'Next class'}</b><span>${arch === 'medical' ? 'Tomorrow, 9:30' : 'Today, 18:30'}</span></div>`;
       default:
         return `<div class="glass a"><b>This week</b><span>Everything in one calm place</span><div class="bars"><i style="height:38%"></i><i style="height:62%"></i><i style="height:48%"></i><i style="height:80%"></i><i style="height:66%"></i><i style="height:94%"></i></div></div><div class="glass b"><b>New</b><span>Fresh and ready for you</span></div><div class="glass c"><b>Loved</b><span>By people like you</span></div>`;
     }
   })();
-  const centered = arch === 'blog';
+  const centered = layout === 'center';
+  const poster = layout === 'poster';
+  const heroCls = `${p.h1size === 'xl' ? ' h-xl' : p.h1size === 'sm' ? ' h-sm' : ''}${centered ? ' center' : ''}${layout === 'left-visual' ? ' flip' : ''}${poster ? ' poster' : ''}`;
 
-  const css = `:root{--bg:${t.bg};--brand:${t.brand};--accent:${t.accent};--text:${t.text};--muted:${t.muted};--surface:${t.surface};--line:${t.line};--on-brand:${t.onBrand};--radius:18px;--display:${copy.display};--shadow:0 1px 2px rgba(0,0,0,.06),0 12px 32px -12px rgba(0,0,0,.25)}
-*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--bg);color:var(--text);font:1.0625rem/1.6 system-ui,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
+  const css = `:root{--bg:${t.bg};--brand:${t.brand};--accent:${t.accent};--text:${t.text};--muted:${t.muted};--surface:${t.surface};--line:${t.line};--on-brand:${t.onBrand};--radius:${radius}px;--btn-r:${btnR};--display:${display};--body:${bodyFont};--shadow:0 1px 2px rgba(0,0,0,.06),0 12px 32px -12px rgba(0,0,0,.25)}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--bg);color:var(--text);font:1.0625rem/1.6 var(--body);-webkit-font-smoothing:antialiased}
 ::selection{background:var(--brand);color:var(--on-brand)}a{color:inherit;text-decoration:none}
 .wrap{width:min(1120px,100% - 40px);margin-inline:auto}
 header{position:sticky;top:0;z-index:20;backdrop-filter:blur(14px);background:color-mix(in srgb,var(--bg) 78%,transparent);border-bottom:1px solid transparent;transition:border-color .25s,box-shadow .25s}
@@ -952,7 +1158,7 @@ header.scrolled{border-color:var(--line);box-shadow:0 8px 24px -16px rgba(0,0,0,
 .logo{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:-.01em;font-family:var(--display)}
 .mark{width:30px;height:30px;border-radius:10px;background:linear-gradient(135deg,var(--brand),var(--accent))}
 nav{display:flex;gap:26px;color:var(--muted);font-size:.95rem;margin-left:auto;margin-right:12px}nav a:hover{color:var(--text)}
-.btn{display:inline-flex;align-items:center;gap:8px;height:48px;padding:0 24px;border-radius:999px;border:1px solid transparent;font:600 1rem inherit;cursor:pointer;transition:transform .15s,box-shadow .2s,background .2s}
+.btn{display:inline-flex;align-items:center;gap:8px;height:48px;padding:0 24px;border-radius:var(--btn-r);border:1px solid transparent;font:600 1rem inherit;cursor:pointer;transition:transform .15s,box-shadow .2s,background .2s}
 .btn.primary{background:linear-gradient(135deg,var(--brand),color-mix(in srgb,var(--brand) 70%,var(--accent)));color:var(--on-brand);box-shadow:0 10px 24px -10px var(--brand)}
 .btn.primary:hover{transform:translateY(-2px);box-shadow:0 16px 30px -10px var(--brand)}
 .btn.ghost{border-color:var(--line);background:var(--surface);color:var(--text)}.btn.ghost:hover{transform:translateY(-2px)}
@@ -962,6 +1168,7 @@ nav{display:flex;gap:26px;color:var(--muted);font-size:.95rem;margin-left:auto;m
 .hero:before,.hero:after{content:"";position:absolute;border-radius:50%;filter:blur(70px);opacity:.5;z-index:0}
 .hero:before{width:420px;height:420px;background:var(--brand);top:-120px;right:-80px}.hero:after{width:340px;height:340px;background:var(--accent);bottom:-140px;left:-80px;opacity:.35}
 .hero .wrap{position:relative;z-index:1;display:grid;grid-template-columns:1.1fr .9fr;gap:48px;align-items:center}
+.hero.h-xl h1{font-size:clamp(3rem,7vw + 1rem,6.2rem)}.hero.h-sm h1{font-size:clamp(2rem,3.4vw + 1rem,3.2rem)}.hero.flip .visual{order:-1;justify-self:start}.hero.flip .wrap{grid-template-columns:.9fr 1.1fr}.hero.poster .wrap{grid-template-columns:1fr}.hero.poster h1{font-size:clamp(3rem,9vw,7rem);line-height:.98}.hero.poster .lead{max-width:42rem}.strip{display:flex;flex-wrap:wrap;gap:10px;margin:36px 0 0;padding:0;list-style:none}.strip li{padding:8px 16px;border-radius:999px;border:1px solid var(--line);background:var(--surface);font-size:.9rem;color:var(--muted)}
 .hero.center .wrap{grid-template-columns:1fr;text-align:center;justify-items:center}.hero.center .lead{margin-inline:auto}.hero.center .cta{justify-content:center}
 .eyebrow{display:inline-block;padding:6px 14px;border-radius:999px;background:var(--surface);border:1px solid var(--line);font-size:.85rem;color:var(--muted);margin-bottom:20px}
 h1,h2,h3{font-family:var(--display)}
@@ -1024,11 +1231,18 @@ document.querySelectorAll('.add').forEach(b=>b.addEventListener('click',()=>{if(
 `;
   const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="${esc(p.summary)}"><meta name="theme-color" content="${t.bg}"><title>${esc(p.name)}</title><link rel="stylesheet" href="styles.css"></head>
-<body data-kind="${arch}">
+<body data-kind="${arch}" data-fonts="${fonts}" data-layout="${layout}" data-seed="${esc(p.seed ?? String(seed))}"${p.h1size ? ` data-h1="${p.h1size}"` : ''}>
 <header><div class="wrap bar"><a class="logo" href="#top"><span class="mark"></span>${esc(p.name)}</a><nav aria-label="Main">${nav}</nav><a class="btn primary" href="${target}">${esc(cta)}</a><button class="menu" aria-label="Menu" aria-expanded="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button></div></header>
 <main id="top">
-<div class="hero${centered ? ' center' : ''}"><div class="wrap"><div><span class="eyebrow reveal">${esc(copy.eyebrow)}</span><h1 class="reveal" style="--d:80ms">${copy.h1(esc(p.name))}</h1><p class="lead reveal" style="--d:160ms">${esc(p.summary)}</p><div class="cta reveal" style="--d:240ms"><a class="btn primary" href="${target}">${esc(cta)}</a>${first ? `<a class="btn ghost" href="${second}">${esc(label(copy.second, 24))}</a>` : ''}</div></div>
-${centered ? '' : `<div class="visual reveal" style="--d:200ms" aria-hidden="true">${visual}</div>`}</div></div>
+<div class="hero${heroCls}"><div class="wrap"><div><span class="eyebrow reveal">${esc(copy.eyebrow)}</span><h1 class="reveal" style="--d:80ms">${copy.h1(esc(p.name))}</h1><p class="lead reveal" style="--d:160ms">${esc(p.summary)}</p><div class="cta reveal" style="--d:240ms"><a class="btn primary" href="${target}">${esc(cta)}</a>${first ? `<a class="btn ghost" href="${second}">${esc(label(copy.second, 24))}</a>` : ''}</div>${
+    poster
+      ? `<ul class="strip">${(p.features.length ? p.features : pb.features)
+          .slice(0, 4)
+          .map((f) => `<li>${esc(f)}</li>`)
+          .join('')}</ul>`
+      : ''
+  }</div>
+${centered || poster ? '' : `<div class="visual reveal" style="--d:200ms" aria-hidden="true">${visual}</div>`}</div></div>
 ${sections}
 </main>
 <footer><div class="wrap foot"><span>© ${esc(p.name)}</span><span>Made with Jack</span></div></footer>
@@ -1125,12 +1339,30 @@ function fromFiles(user: string, p: Parsed): Parsed | null {
   const css =
     /--bg:(#[0-9a-f]{6});--brand:(#[0-9a-f]{6});--accent:(#[0-9a-f]{6});--text:(#[0-9a-f]{6})/i.exec(head);
   const kind = /<body data-kind="([a-z]+)"/.exec(head)?.[1];
+  const fonts = /data-fonts="([a-z]+)"/.exec(head)?.[1];
+  const layout = /data-layout="([a-z-]+)"/.exec(head)?.[1];
+  const seed = /data-seed="([a-z0-9]+)"/i.exec(head)?.[1];
+  const h1size = /data-h1="(xl|sm)"/.exec(head)?.[1];
+  const radius = /--radius:(\d+)px;--btn-r:([^;]+);/.exec(head);
+  const h1 = /<h1 class="reveal"[^>]*>(.*?)<\/h1>/s.exec(head)?.[1];
+  const cta = /<div class="cta[^"]*"[^>]*><a class="btn primary" href="[^"]*">([^<]*)<\/a>/.exec(head)?.[1];
+  const oldName = name ? unesc(name) : p.name;
+  const pbk = kind && PB_IDS.has(kind) ? playbookById(kind) : null;
+  const dflt = pbk ? pbk.hero.h1.replace('{name}', esc(oldName)) : null;
   const nav = /<nav aria-label="Main">(.*?)<\/nav>/s.exec(head)?.[1];
   const menu = nav ? [...nav.matchAll(/<a [^>]*>([^<]+)<\/a>/g)].map((m) => unesc(m[1]!)) : [];
   return {
     ...p,
     name: name ? unesc(name) : p.name,
     kind,
+    fonts,
+    layout,
+    seed,
+    h1size,
+    radius: radius ? Number(radius[1]) : undefined,
+    btn: radius?.[2],
+    headline: h1 && dflt && h1 !== dflt ? h1 : undefined,
+    cta: cta && pbk && unesc(cta) !== pbk.hero.cta ? unesc(cta) : undefined,
     colors: css ? [css[1]!, css[2]!, css[3]!, css[4]!] : p.colors,
     pages: menu.length ? ['Home', ...menu] : p.pages,
   };
@@ -1146,7 +1378,14 @@ function applyEdit(p: Parsed): { parsed: Parsed; did: string[] } {
     goal: p.goal,
     pages: p.pages.map((name) => ({ name, what: '' })),
     features: p.features,
-    look: { mood: '', colors: p.colors.map((hex, i) => ({ name: roles[i] ?? 'Colour', hex })), style: '' },
+    type: p.kind,
+    look: {
+      mood: '',
+      colors: p.colors.map((hex, i) => ({ name: roles[i] ?? 'Colour', hex })),
+      style: '',
+      fonts: p.fonts,
+      layout: p.layout,
+    },
     content: [],
     assumptions: [],
     questions: [],
@@ -1156,6 +1395,75 @@ function applyEdit(p: Parsed): { parsed: Parsed; did: string[] } {
     p.request.split(/;\s+|\n+/).filter((x) => x.trim()),
   );
   const did: string[] = [];
+  const lines = p.request.split(/;\s+|\n+/).filter((x) => x.trim());
+  const clean = (x: string) =>
+    x
+      .trim()
+      .replace(/^["'“‘]+|["'”’.!?]+$/g, '')
+      .trim()
+      .slice(0, 90);
+  let headline = p.headline;
+  let cta = p.cta;
+  let radius = p.radius;
+  let btn = p.btn;
+  let h1size = p.h1size;
+  for (const c of lines) {
+    const h =
+      /\b(?:change|set|make|update|rewrite)\s+(?:the\s+)?(?:main\s+)?(?:headline|heading|hero\s+(?:title|text|headline)|tagline|h1)\s+(?:to|as|into|say)\s+(.+)$/i.exec(
+        c,
+      )?.[1];
+    if (h && clean(h).length > 2) {
+      headline = esc(clean(h));
+      did.push('changed the headline');
+    }
+    const k =
+      /\b(?:change|set|make|update)\s+(?:the\s+)?(?:main\s+|top\s+)?(?:button|cta|call to action)(?:\s+text)?\s+(?:to|as|into|say|says)\s+(.+)$/i.exec(
+        c,
+      )?.[1];
+    if (k && clean(k).length > 1) {
+      cta = clean(k).slice(0, 24);
+      did.push('changed the main button');
+    }
+    if (
+      /\b(?:rounder|more\s+round(?:ed)?|soft(?:er)?)\s+(?:corners?|edges?|cards?|shapes?)|\bround(?:ed)?\s+corners?|\b(?:corners?|edges?|cards?)\s+(?:rounder|softer|more\s+round(?:ed)?)/i.test(
+        c,
+      )
+    ) {
+      radius = 28;
+      did.push('made the corners rounder');
+    }
+    if (
+      /\b(?:sharp(?:er)?|square[ds]?|less\s+round(?:ed)?)\s+(?:corners?|edges?|cards?)|\b(?:corners?|edges?|cards?)\s+(?:sharper|squarer|square[ds]?)/i.test(
+        c,
+      )
+    ) {
+      radius = 4;
+      did.push('made the corners sharper');
+    }
+    if (
+      /\b(?:heading|headline|title|hero text)\b.*\b(?:bigger|larger|huge)|\b(?:bigger|larger|huge)\s+(?:heading|headline|title)/i.test(
+        c,
+      )
+    ) {
+      h1size = 'xl';
+      did.push('made the heading bigger');
+    }
+    if (/\b(?:heading|headline|title)\b.*\bsmaller|\bsmaller\s+(?:heading|headline|title)/i.test(c)) {
+      h1size = 'sm';
+      did.push('made the heading smaller');
+    }
+    if (/\b(?:pill|round(?:ed)?)\s+buttons?/i.test(c)) {
+      btn = '999px';
+      did.push('made the buttons round');
+    }
+    if (/\b(?:square[ds]?|sharp|boxy)\s+buttons?/i.test(c)) {
+      btn = '6px';
+      did.push('made the buttons square');
+    }
+  }
+  if (b.look.fonts && b.look.fonts !== p.fonts) did.push(`switched to a ${b.look.fonts} font`);
+  if (b.look.layout && b.look.layout !== p.layout)
+    did.push(`changed the top of the page to ${b.look.layout}`);
   if (b.name !== p.name) did.push(`renamed it to “${b.name}”`);
   if (b.look.colors.map((c) => c.hex).join() !== p.colors.join()) did.push('changed the colours');
   const was = p.pages.map((x) => x.toLowerCase());
@@ -1170,6 +1478,13 @@ function applyEdit(p: Parsed): { parsed: Parsed; did: string[] } {
       name: b.name,
       colors: b.look.colors.map((c) => c.hex),
       pages: b.pages.map((x) => x.name),
+      fonts: b.look.fonts,
+      layout: b.look.layout,
+      headline,
+      cta,
+      radius,
+      btn,
+      h1size,
     },
     did,
   };

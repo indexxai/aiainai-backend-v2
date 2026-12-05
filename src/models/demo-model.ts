@@ -42,7 +42,9 @@ export class DemoLanguageModel implements LanguageModelV4 {
   async doStream(options: LanguageModelV4CallOptions) {
     DemoLanguageModel.remember(options);
     const text = this.answer(options);
-    const words = text.match(/\S+\s*/g) ?? [text];
+    const all = text.match(/\S+\s*/g) ?? [text];
+    // Four words per tick keeps the typing feel without making a long page take half a minute.
+    const words = Array.from({ length: Math.ceil(all.length / 4) }, (_, i) => all.slice(i * 4, i * 4 + 4).join(''));
     const delay = this.delayMs;
     const signal = options.abortSignal;
     const stream = new ReadableStream<LanguageModelV4StreamPart>({
@@ -130,7 +132,7 @@ function sampleObject(options: LanguageModelV4CallOptions): unknown {
   const schema = (fmt?.type === 'json' ? fmt.schema : undefined) as
     { properties?: Record<string, unknown> } | undefined;
   const text = allText(options);
-  if (schema?.properties && 'sections' in schema.properties) {
+  if (schema?.properties && 'sections' in schema.properties && !('pages' in schema.properties)) {
     const type = /Type:\s*([a-z-]+)/i.exec(text)?.[1]?.toLowerCase() ?? 'other';
     const brief = /Brief:\s*(.+)/i.exec(text)?.[1]?.trim() ?? 'Your document';
     const headings = OUTLINES[type] ?? OUTLINES.other!;

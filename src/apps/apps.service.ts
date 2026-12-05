@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Types, type Model } from 'mongoose';
@@ -29,6 +30,7 @@ import {
   MAX_APPS,
   buildPrompt,
   cleanPath,
+  navPages,
   planFidelity,
   upsertFile,
   titleOf,
@@ -477,6 +479,7 @@ export class AppsService {
       }
     }.bind(this);
 
+    const seed = randomBytes(3).toString('hex');
     // One model pass: the request goes to the builder and its files are saved as they complete.
     const pass = async function* (this: AppsService, request: string): AsyncGenerator<SseEvent> {
       const parser = new BuildParser();
@@ -488,7 +491,7 @@ export class AppsService {
         tool: 'apps',
         model: input.model ?? BEST,
         system: systemFor(app.kind),
-        messages: [{ role: 'user', content: buildPrompt(files, request, app.brief) }],
+        messages: [{ role: 'user', content: buildPrompt(files, request, app.brief, seed) }],
         key: `app:${id.toHexString()}:${new Types.ObjectId().toHexString()}`,
         ref: { kind: 'app', id: id.toHexString() },
         requestId,
@@ -514,7 +517,9 @@ export class AppsService {
       yield* pass(input.request);
       // The approved plan is the whole site. If the builder added pages nobody asked for (or left one
       // out), it gets one more go with the exact list, so the person never has to ask twice.
-      const pages = app.kind === 'mobile' ? [] : (app.brief?.pages.map((p) => p.name) ?? []);
+      // Only on the first build from the plan: a later chat change may add or remove pages on purpose.
+      const fresh = app.files.length === 0;
+      const pages = app.kind === 'mobile' || !fresh ? [] : (app.brief?.pages.map((p) => p.name) ?? []);
       const gap = finished && pages.length ? planFidelity(files, pages) : null;
       if (gap && (gap.extra.length || gap.missing.length)) {
         const fix = [
@@ -563,6 +568,25 @@ export class AppsService {
     const before = titleOf(app.files);
     const after = titleOf(files);
     const renamed = before && after && after !== before && after !== app.name ? after : null;
+    // A chat change that added or removed pages: the plan follows, so later changes build on it.
+    const nav = app.kind === 'website' && app.brief && app.files.length && finished ? navPages(files) : null;
+    const low = (x: string) => x.toLowerCase();
+    const planPages =
+      nav && app.brief && nav.map(low).join('|') !== app.brief.pages.map((p) => low(p.name)).join('|')
+        ? nav.map((name) => ({
+            name: name.slice(0, 60),
+            what: app.brief!.pages.find((p) => low(p.name) === low(name))?.what ?? 'Added in the chat',
+          }))
+        : null;
+    const planSections =
+      planPages && app.brief?.sections
+        ? planPages.map((p) => ({
+            page: p.name.slice(0, 40),
+            blocks: app.brief!.sections!.find((x) => low(x.page) === low(p.name))?.blocks ?? [
+              p.what.slice(0, 80),
+            ],
+          }))
+        : null;
     const saved = await this.apps
       .findOneAndUpdate(
         { _id: id },
@@ -572,6 +596,8 @@ export class AppsService {
             error: error?.message ?? null,
             ...(renamed && { name: renamed.slice(0, 120) }),
             ...(renamed && app.brief && { 'brief.name': renamed.slice(0, 120) }),
+            ...(planPages && { 'brief.pages': planPages }),
+            ...(planSections && { 'brief.sections': planSections }),
           },
           $inc: { credits: charged },
           ...(step && { $push: { steps: step } }),
