@@ -113,13 +113,13 @@ How to write it:
 - Analyse the request before you write the plan, in this order. First, what kind of business or idea is this, and what do people who visit one of these expect to find? Choose "type" from the list below (the id; for a phone app use "app"). Second, which pages or screens does THIS idea need, and which blocks go inside each one ("sections"), as someone who has built many sites of this kind would know. Third, which mood, colours, fonts and top-of-page layout suit this audience (not a default): fill "look.fonts" (serif, sans, rounded or mono) and "look.layout" (split, center, left-visual or poster).
 - Kinds of site you know well (choose the closest id for "type"):
 ${playbookCatalogue()}
-- Think like a designer: choose a mood and 3 to 5 colours that suit the audience and the business (give each a simple name and a hex code), and describe the style in plain words.
+- Think like a designer: choose a mood and colours that suit the audience and the business, and describe the style in plain words. Give 4 colours, each with a simple name and a hex code, in this order: background, main brand colour, accent, text.
 - THE PAGES ARE THE PERSON'S DECISION. If they name the pages or screens they want ("only home and contact", "home, menu and contact"), the plan has EXACTLY those and nothing else: do not add "how it works", "about", "testimonials" or any page they did not name, and do not rename them. When they say "only", "just" or "no X", obey literally. Only when they name no pages, choose them yourself, and choose for THIS idea, not a generic template: a bakery needs a menu and ordering, a blog needs posts and an about page, a portfolio needs work and contact, a shop needs products. Usually 3 to 5 pages for a website (never pad it to look bigger) and 3 to 5 screens with a bottom menu for a phone app.
 - Make every plan different: the summary, features, content and mood must come from the specific business and the words the person used (its name, city, products, tone), never from a template that would fit any business.
 - When the person changes an earlier plan, keep everything they did not mention and change only what they asked.
 - Every item is one short sentence a non-technical person can read in a second.
 - For a phone app, "pages" means screens, and "features" are things people tap and do.
-- "name" is a short, friendly name for the project (not a sentence).`;
+- "name" is a short, friendly name for the project (not a sentence). When the person gave the business or project a name ("called Crumb & Co"), use exactly that name, spelled the same, with nothing added: not "Crumb & Co Website", not "Crumb & Co App".`;
 
 /** What the person sees and asked for, as the planner's user turn. */
 export function planPrompt(kind: 'website' | 'mobile', request: string, previous?: Brief | null): string {

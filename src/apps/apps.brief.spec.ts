@@ -1,6 +1,8 @@
 import { zodSchema } from 'ai';
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { fromPlanOutput, planOutputSchema } from './apps.brief.js';
+import { qualityIssues } from './apps.logic.js';
 
 /** Every property of every object must be required: OpenAI's strict structured output refuses the schema otherwise. */
 function notRequired(node: unknown, path = ''): string[] {
@@ -55,5 +57,37 @@ describe('the plan schema sent to the model', () => {
     expect(b).not.toHaveProperty('sections');
     expect(b.look).not.toHaveProperty('fonts');
     expect(b.look.layout).toBe('split');
+  });
+});
+
+describe('quality check', () => {
+  it('catches what gpt-4o left in a real bakery build', () => {
+    const real = JSON.parse(
+      readFileSync(new URL('./fixtures/gpt4o-bakery.json', import.meta.url), 'utf8'),
+    ) as Record<string, string>;
+    const issues = qualityIssues(
+      Object.entries(real).map(([path, content]) => ({ path, content })),
+      new Date('2026-12-06'),
+    ).join('\n');
+    expect(issues).toContain('"Store Image"');
+    expect(issues).toContain('"Map to Bakery"');
+    expect(issues).toContain('© 2023');
+    expect(issues).toContain('"Menu"');
+    expect(issues).toContain('"Explore Bakes"');
+  });
+  it('leaves working buttons, forms and real links alone', () => {
+    const files = [
+      {
+        path: 'index.html',
+        content:
+          '<nav><a href="#top">Top</a><a href="#c">Contact</a></nav><button id="menu">Menu</button><button data-open-cart>Cart</button><button data-close-sheet>Done</button><form><button>Send</button></form><section id="c"><p>Map of the area is below</p></section><footer>&copy; 2026</footer>',
+      },
+      {
+        path: 'app.js',
+        content:
+          "document.getElementById('menu').onclick=()=>{};document.querySelector('[data-open-cart]');x.dataset.closeSheet",
+      },
+    ];
+    expect(qualityIssues(files, new Date('2026-12-06'))).toEqual([]);
   });
 });
