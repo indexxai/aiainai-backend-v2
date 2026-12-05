@@ -2,7 +2,7 @@ import { zodSchema } from 'ai';
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fromPlanOutput, planOutputSchema } from './apps.brief.js';
-import { qualityIssues } from './apps.logic.js';
+import { looksPartial, qualityIssues } from './apps.logic.js';
 
 /** Every property of every object must be required: OpenAI's strict structured output refuses the schema otherwise. */
 function notRequired(node: unknown, path = ''): string[] {
@@ -109,5 +109,30 @@ describe('quality check', () => {
       },
     ];
     expect(qualityIssues(files, new Date('2026-12-06'))).toEqual([]);
+  });
+});
+
+describe('partial files from the model', () => {
+  const css = `:root{--bg:#fff}\n${'.card{padding:24px;border-radius:16px}\n'.repeat(80)}`;
+  it('spots a "the rest stays the same" fragment (seen with gpt-4o)', () => {
+    const fragment =
+      '/* All previous styles remain unchanged */\n:root {\n    /* Previous custom properties remain unchanged */\n}\n\n.map-placeholder {\n    position: relative;\n}\n';
+    expect(looksPartial(css, fragment)).toBe(true);
+    expect(looksPartial(css, '/* ... rest of the styles ... */\n.btn{color:red}')).toBe(true);
+    expect(looksPartial('<html>' + 'x'.repeat(3000), '<!-- rest of the page unchanged --><h1>Hi</h1>')).toBe(
+      true,
+    );
+  });
+  it('spots a big file cut down to a sliver', () => {
+    expect(looksPartial(css, '.btn{color:red}')).toBe(true);
+  });
+  it('accepts complete files, new files and ordinary comments', () => {
+    expect(looksPartial(undefined, '/* unchanged */')).toBe(false);
+    expect(looksPartial(css, css.replace('#fff', '#000'))).toBe(false);
+    expect(looksPartial(css, `/* Cards keep the same padding on phones */\n${css}`)).toBe(false);
+    expect(
+      looksPartial('let a=1;\n'.repeat(50), '// keep existing items in storage\nlet a=1;\n'.repeat(50)),
+    ).toBe(false);
+    expect(looksPartial('short', 'x')).toBe(false);
   });
 });

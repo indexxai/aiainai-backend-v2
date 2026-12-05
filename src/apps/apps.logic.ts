@@ -154,7 +154,7 @@ const REPLY_FORMAT = `Reply format (exactly):
 file contents
 <<<END>>>
 3. To remove a file: <<<DELETE path/name.ext>>>
-Only output files that change. Paths are relative, with no leading slash and no hidden (dot) files. Add a top-level README.md (what it is, how to run it) when starting a new app. Never write a marker without the word FILE (not <<<index.html>>>), never wrap files in code fences, and write nothing after the last file.`;
+Each file block REPLACES the whole file, so it must be complete from its first line to its last, even for a one-line change: never write only the changed part, and never notes like "previous styles remain unchanged", "rest of the code" or "...". Only output files that change. Paths are relative, with no leading slash and no hidden (dot) files. Add a top-level README.md (what it is, how to run it) when starting a new app. Never write a marker without the word FILE (not <<<index.html>>>), never wrap files in code fences, and write nothing after the last file.`;
 
 export const BUILD_SYSTEM = `You are Jack's app builder. You build small, complete, working web apps from a description.
 
@@ -410,4 +410,17 @@ export function qualityIssues(files: AppFile[], now = new Date()): string[] {
       `These links point to a section that does not exist: ${broken.map((b) => `"${b}"`).join(', ')}. Point them at a real section id.`,
     );
   return out;
+}
+
+/**
+ * True when a file the model wrote is clearly a fragment of the file it replaces: a "the rest stays
+ * the same" note instead of the code, or a big file cut down to a sliver. Saving it would wipe the
+ * rest (a whole stylesheet, say), so the previous version is kept instead.
+ */
+export function looksPartial(before: string | undefined, next: string): boolean {
+  if (!before) return false;
+  const note =
+    /(?:\/\*|\/\/|<!--|#)\s*(?:\.{3}\s*)?[^\n]{0,40}?\b(?:(?:remains?|stays?|are|is|kept)\s+(?:the\s+same|unchanged|as\s+(?:before|is))|unchanged\b|rest\s+of\s+the\s+(?:file|code|styles?|css|page|html|markup|script)|same\s+as\s+before|existing\s+(?:code|styles?|rules|markup)\s+(?:here|below|above|goes))/i;
+  if (note.test(next) && !note.test(before)) return true;
+  return before.length >= 2_000 && next.trim().length < before.length * 0.15;
 }
