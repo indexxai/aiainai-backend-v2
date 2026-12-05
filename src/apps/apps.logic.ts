@@ -292,3 +292,94 @@ export function navPages(files: AppFile[]): string[] | null {
   if (!names.length) return null;
   return ['Home', ...names.filter((n) => n.toLowerCase() !== 'home')].slice(0, 8);
 }
+
+/**
+ * Problems a person would notice straight away in a built site, found without a model: labelled grey
+ * boxes where a picture should be, buttons and links that do nothing (including a phone menu button
+ * that never opens), filler text and an old copyright year. Each comes back as a plain instruction
+ * for the builder's fix-up pass. Weaker models skip these rules often; this catches it every time.
+ */
+export function qualityIssues(files: AppFile[], now = new Date()): string[] {
+  const html = files.find((f) => f.path === 'index.html')?.content ?? '';
+  if (!html) return [];
+  const js = files
+    .filter((f) => /\.(?:js|mjs)$/.test(f.path))
+    .map((f) => f.content)
+    .join('\n');
+  const inline = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)]
+    .map((m) => m[1])
+    .join('\n');
+  const code = `${js}\n${inline}`;
+  const text = (s: string) =>
+    s
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&amp;/g, '&')
+      .replace(/\s+/g, ' ')
+      .trim();
+  const out: string[] = [];
+
+  // A box that only says what should be there ("Store Image", "Map to Bakery", "Image placeholder").
+  const boxes = new Set<string>();
+  for (const m of html.matchAll(/<(div|span|figure|section|p)\b([^>]*)>([^<]{1,40})<\/\1>/gi)) {
+    const attrs = m[2]!;
+    const label = text(m[3]!);
+    const named = /class="[^"]*placeholder/i.test(attrs);
+    const sounds =
+      /^(?:(?:store|shop|product|hero|team|our)\s+)?(?:image|photo|picture|map|video|logo|illustration|gallery)(?:\s+(?:here|placeholder|goes here|coming soon|(?:of|to|for)\s+(?:the\s+)?[\w&'-]+(?:\s+[\w&'-]+)?))?$/i.test(
+        label,
+      );
+    if (label && (named || sounds)) boxes.add(label);
+  }
+  if (boxes.size)
+    out.push(
+      `These are grey boxes with a label instead of a real visual: ${[...boxes].map((b) => `"${b}"`).join(', ')}. Replace each with an illustration made in CSS or inline SVG that fits the business (for a map: a simple drawn map card with the address and a link to open it in maps).`,
+    );
+
+  if (/lorem ipsum|your text here|\bTODO\b|placeholder text/i.test(text(html)))
+    out.push(
+      'There is filler text (lorem ipsum, "your text here" or TODO). Write real, specific text instead.',
+    );
+
+  const year = /(?:©|&copy;)\s*(\d{4})/i.exec(html)?.[1];
+  if (year && Number(year) < now.getFullYear())
+    out.push(`The footer says © ${year}. Use the current year (${now.getFullYear()}).`);
+
+  // Buttons: fine inside a form, as type="submit", with an onclick, or when the code finds them.
+  const forms = [...html.matchAll(/<form\b[\s\S]*?<\/form>/gi)].map(
+    (m) => [m.index!, m.index! + m[0].length] as const,
+  );
+  const allButtons =
+    /querySelectorAll\(\s*['"`][^'"`]*\bbutton\b/i.test(code) ||
+    /getElementsByTagName\(\s*['"`]button/i.test(code);
+  const dead: string[] = [];
+  for (const m of html.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/gi)) {
+    const attrs = m[1]!;
+    const inForm = forms.some(([a, b]) => m.index! > a && m.index! < b);
+    if (inForm || /type=["']?submit|onclick=/i.test(attrs) || allButtons) continue;
+    const id = /\bid=["']?([^"'\s>]+)/i.exec(attrs)?.[1];
+    const classes = (/\bclass=(?:"([^"]+)"|'([^']+)'|([^\s>]+))/i.exec(attrs)?.slice(1).find(Boolean) ?? '')
+      .split(/\s+/)
+      .filter(Boolean);
+    const data = [...attrs.matchAll(/\b(data-[\w-]+)/gi)].flatMap((d) => [
+      d[1]!,
+      // data-close is dataset.close in script
+      `dataset.${d[1]!.slice(5).replace(/-(\w)/g, (_, c: string) => c.toUpperCase())}`,
+    ]);
+    const found = [id, ...classes, ...data].some((n) => n && code.includes(n));
+    if (!found) dead.push(text(m[2]!) || id || classes[0] || 'button');
+  }
+  if (dead.length)
+    out.push(
+      `These buttons do nothing when tapped: ${dead.map((d) => `"${d}"`).join(', ')}. Make each one do something real (scroll to its section, open the menu on phones, submit a form or open a link). A menu button must open and close the page links on narrow screens.`,
+    );
+
+  const ids = new Set([...html.matchAll(/\bid=["']?([^"'\s>]+)/gi)].map((m) => m[1]!));
+  const broken = [...html.matchAll(/<a\b[^>]*href=["']#([^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi)]
+    .filter((m) => m[1] && m[1] !== 'top' && !ids.has(m[1]))
+    .map((m) => text(m[2]!) || `#${m[1]}`);
+  if (broken.length)
+    out.push(
+      `These links point to a section that does not exist: ${broken.map((b) => `"${b}"`).join(', ')}. Point them at a real section id.`,
+    );
+  return out;
+}

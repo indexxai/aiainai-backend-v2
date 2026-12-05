@@ -114,7 +114,7 @@ describe('apps over HTTP', () => {
     await send(a, 'post', '/apps', { name: 'Bad', kind: 'desktop' }).expect(422);
 
     answer =
-      'A counter.\n<<<FILE index.html>>>\n<button id=b>0</button>\n<script src=app.js></script>\n<<<END>>>\n<<<FILE app.js>>>\nlet n=0;\n<<<END>>>\n';
+      'A counter.\n<<<FILE index.html>>>\n<button id=b>0</button>\n<script src=app.js></script>\n<<<END>>>\n<<<FILE app.js>>>\nlet n=0; document.getElementById("b");\n<<<END>>>\n';
     const res = await build(a, id, 'a counter button').expect(200);
     const text = res.body as string;
     expect(text).toContain('event: file-start');
@@ -190,7 +190,7 @@ describe('apps over HTTP', () => {
     ];
     await send(a, 'put', `/apps/${id}/brief`, { ...planAnswer, pages }).expect(200);
     const nav = (links: string) =>
-      `<<<FILE index.html>>>\n<nav aria-label="Main">${links}</nav>\n<<<END>>>\n`;
+      `<<<FILE index.html>>>\n<nav aria-label="Main">${links}</nav>${[...links.matchAll(/href="#([^"]+)"/g)].map((m) => `<section id="${m[1]}"></section>`).join('')}\n<<<END>>>\n`;
     queue.push(
       `Built.\n${nav('<a href="#a">How it works</a><a href="#c">Contact</a>')}`,
       `Fixed.\n${nav('<a href="#c">Contact</a>')}`,
@@ -219,6 +219,31 @@ describe('apps over HTTP', () => {
     const after = await get(a, `/apps/${id}`).expect(200);
     expect(after.body.files[0].content).toContain('FAQ');
     expect(after.body.brief.pages.map((p: { name: string }) => p.name)).toEqual(['Home', 'Contact', 'FAQ']);
+  });
+
+  it('gives the builder one fix-up pass for problems a person would notice, and only new ones', async () => {
+    const id = (await send(a, 'post', '/apps', { name: 'Q' }).expect(200)).body.id as string;
+    const broken = (year: number) =>
+      `Built.\n<<<FILE index.html>>>\n<nav><a href="#c">Contact</a></nav><button class="go">Order</button><section id="c"><div class="map-placeholder">Map to Bakery</div></section><footer>&copy; ${year}</footer>\n<<<END>>>`;
+    queue.push(
+      broken(2020),
+      `Fixed.\n<<<FILE index.html>>>\n<nav><a href="#c">Contact</a></nav><section id="c">ok</section>\n<<<END>>>`,
+    );
+    const n = seen.length;
+    await build(a, id, 'build it').expect(200);
+    expect(seen.length - n).toBe(2);
+    const fix = String(seen.at(-1)!.messages[0]!.content);
+    expect(fix).toContain('"Map to Bakery"');
+    expect(fix).toContain('© 2020');
+    expect(fix).toContain('"Order"');
+
+    // problems that were already there before a change do not trigger another pass every time
+    queue.push(broken(2020), broken(2020)); // a change brings them back and the fix-up pass fails to fix them
+    await build(a, id, 'make it green').expect(200);
+    queue.push(broken(2020));
+    const m = seen.length;
+    await build(a, id, 'make it blue').expect(200);
+    expect(seen.length - m).toBe(1);
   });
 
   it('plans first in plain words, names a new app, and builds from the approved plan', async () => {

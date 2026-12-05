@@ -40,6 +40,7 @@ export const DESIGN_BRAIN = `You design like a senior product designer who also 
 - Whitespace is the main design tool: when unsure, add more space around, not more things inside.
 
 5. CONTENT
+- Fill every section with real substance: menus, product grids, services, reviews and lists have at least 3 items (usually 4 to 8), each with a name, a line of detail and a price where it applies. A section with a single card looks unfinished.
 - Write real, specific, persuasive copy in the language the person wrote in. Use believable names, prices, hours, addresses, reviews, numbers. Never lorem ipsum, never "Your text here", never an empty section.
 - Headlines say what the person gets, buttons say what happens ("Order a cake", "Book a table"), not "Submit" or "Click here".
 - When you had to invent facts (prices, phone numbers, names), say so in README.md so the owner knows to replace them.

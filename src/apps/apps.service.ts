@@ -32,6 +32,7 @@ import {
   cleanPath,
   navPages,
   planFidelity,
+  qualityIssues,
   upsertFile,
   titleOf,
   zipApp,
@@ -527,19 +528,32 @@ export class AppsService {
       const fresh = app.files.length === 0;
       const pages = app.kind === 'mobile' || !fresh ? [] : (app.brief?.pages.map((p) => p.name) ?? []);
       const gap = finished && pages.length ? planFidelity(files, pages) : null;
-      if (gap && (gap.extra.length || gap.missing.length)) {
+      const pageFix =
+        gap && (gap.extra.length || gap.missing.length)
+          ? [
+              `Fix the pages. The approved plan has exactly these pages: ${pages.join(', ')}.`,
+              gap.extra.length
+                ? `Remove these, which are not in the plan (their header link and their whole section): ${gap.extra.join(', ')}.`
+                : '',
+              gap.missing.length
+                ? `Add these planned pages, each with a header link and a section: ${gap.missing.join(', ')}.`
+                : '',
+            ]
+              .filter(Boolean)
+              .join(' ')
+          : '';
+      // Problems anyone would notice (grey labelled boxes, dead buttons, a phone menu that never opens,
+      // an old © year) that this build brought in, fixed in the same one extra go.
+      const had = new Set(qualityIssues(app.files));
+      const issues = finished ? qualityIssues(files).filter((i) => !had.has(i)) : [];
+      if (pageFix || issues.length) {
         const fix = [
-          `Fix the pages. The approved plan has exactly these pages: ${pages.join(', ')}.`,
-          gap.extra.length
-            ? `Remove these, which are not in the plan (their header link and their whole section): ${gap.extra.join(', ')}.`
-            : '',
-          gap.missing.length
-            ? `Add these planned pages, each with a header link and a section: ${gap.missing.join(', ')}.`
-            : '',
-          'Change nothing else.',
+          pageFix,
+          issues.length ? `Fix these problems in the site:\n${issues.map((i) => `- ${i}`).join('\n')}` : '',
+          'Keep everything else exactly as it is, and rewrite only the files that need the fix.',
         ]
           .filter(Boolean)
-          .join(' ');
+          .join('\n\n');
         yield* pass(fix);
       }
     } catch (err) {
