@@ -190,7 +190,7 @@ describe('apps over HTTP', () => {
     ];
     await send(a, 'put', `/apps/${id}/brief`, { ...planAnswer, pages }).expect(200);
     const nav = (links: string) =>
-      `<<<FILE index.html>>>\n<nav aria-label="Main">${links}</nav>${[...links.matchAll(/href="#([^"]+)"/g)].map((m) => `<section id="${m[1]}"></section>`).join('')}\n<<<END>>>\n`;
+      `<<<FILE index.html>>>\n<nav aria-label="Main">${links}</nav>${[...links.matchAll(/href="#([^"]+)"/g)].map((m) => `<section id="${m[1]}"><p>Real content for this page, written for the business, with enough detail to read.</p></section>`).join('')}\n<<<END>>>\n`;
     queue.push(
       `Built.\n${nav('<a href="#a">How it works</a><a href="#c">Contact</a>')}`,
       `Fixed.\n${nav('<a href="#c">Contact</a>')}`,
