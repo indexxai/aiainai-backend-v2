@@ -138,7 +138,11 @@ export async function createMemoryApp(opts: MemoryAppOptions = {}): Promise<INes
   };
   // With OPENAI_API_KEY in the environment the local server answers with real OpenAI models
   // instead of the stand-in (everything else stays on the stand-in).
-  const openaiModels: Record<string, string> = { gpt: 'gpt-4o', 'gpt-mini': 'gpt-4o-mini' };
+  // OPENAI_GPT_MODEL / OPENAI_GPT_MINI_MODEL pick other OpenAI models (e.g. a newer one the key can use).
+  const openaiModels: Record<string, string> = {
+    gpt: process.env.OPENAI_GPT_MODEL || 'gpt-4o',
+    'gpt-mini': process.env.OPENAI_GPT_MINI_MODEL || 'gpt-4o-mini',
+  };
   const realKey = !!process.env.OPENAI_API_KEY;
   await store.AiModel.create(
     MODEL_SEED.map((m) =>

@@ -75,6 +75,26 @@ describe('quality check', () => {
     expect(issues).toContain('"Menu"');
     expect(issues).toContain('"Explore Bakes"');
   });
+  it('catches empty grey boxes, an unstyled form and a "Welcome to" headline (second real build)', () => {
+    const files = [
+      {
+        path: 'index.html',
+        content:
+          '<h1>Welcome to Crumb & Co!</h1><div class="image-placeholder"></div><div class="hero-art"></div><form><label>Name</label><input><button type="submit">Send</button></form><div class="map-placeholder"></div>',
+      },
+      {
+        path: 'styles.css',
+        content:
+          '.image-placeholder, .map-placeholder { background-color: var(--line); height: 200px; }\n.hero-art { background: linear-gradient(red, blue) }\n.primary-btn { color: red }',
+      },
+    ];
+    const issues = qualityIssues(files, new Date('2026-12-06')).join('\n');
+    expect(issues).toContain('.image-placeholder');
+    expect(issues).toContain('.map-placeholder');
+    expect(issues).not.toContain('hero-art');
+    expect(issues).toContain('"Welcome to Crumb & Co!" is generic');
+    expect(issues).toContain('The form has no styling');
+  });
   it('leaves working buttons, forms and real links alone', () => {
     const files = [
       {
