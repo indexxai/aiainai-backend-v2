@@ -14,6 +14,9 @@ import {
   pickAuto,
   pickBest,
   BEST,
+  BEST_PREFERENCE,
+  BUILDER,
+  BUILDER_PREFERENCE,
   pickAutoImage,
   requiredPlan,
   routeOf,
@@ -129,8 +132,13 @@ export class ModelsService {
     const models = all.filter(
       (m) => !opts.openrouterOnly || routeOf(m, this.providers.availability) === 'openrouter',
     );
-    if (requested === BEST) {
-      const model = pickBest(models, plan, opts.tried);
+    if (requested === BEST || requested === BUILDER) {
+      const model = pickBest(
+        models,
+        plan,
+        opts.tried,
+        requested === BUILDER ? BUILDER_PREFERENCE : BEST_PREFERENCE,
+      );
       if (!model) throw unavailable();
       return { model, auto: true };
     }
