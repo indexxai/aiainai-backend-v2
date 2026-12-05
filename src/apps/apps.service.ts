@@ -30,6 +30,7 @@ import {
   MAX_APPS,
   buildPrompt,
   cleanPath,
+  looksPartial,
   navPages,
   planFidelity,
   qualityIssues,
@@ -466,7 +467,10 @@ export class AppsService {
           yield { event: 'file-delta', data: { path: e.path, text: e.text } };
         } else if (e.type === 'file-end') {
           const content = e.content.replace(/\n$/, '') + '\n';
-          const problem = upsertFile(files, e.path, content);
+          const before = files.find((f) => f.path === e.path)?.content;
+          const problem = looksPartial(before, content)
+            ? 'Jack sent only part of this file, so the full previous version was kept. Ask again if that change is missing.'
+            : upsertFile(files, e.path, content);
           if (problem) {
             yield { event: 'file-skipped', data: { path: e.path, reason: problem } };
           } else {

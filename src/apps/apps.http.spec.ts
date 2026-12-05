@@ -221,6 +221,23 @@ describe('apps over HTTP', () => {
     expect(after.body.brief.pages.map((p: { name: string }) => p.name)).toEqual(['Home', 'Contact', 'FAQ']);
   });
 
+  it('keeps the whole file when the model sends only part of it', async () => {
+    const id = (await send(a, 'post', '/apps', { name: 'P' }).expect(200)).body.id as string;
+    const full = `:root{--bg:#fff}\n${'.card{padding:24px}\n'.repeat(150)}`;
+    queue.push(
+      `Built.\n<<<FILE index.html>>>\n<h1>Fresh bread daily</h1>\n<<<END>>>\n<<<FILE styles.css>>>\n${full}<<<END>>>`,
+    );
+    await build(a, id, 'build it').expect(200);
+    queue.push(
+      `Bigger button.\n<<<FILE styles.css>>>\n/* All previous styles remain unchanged */\n.btn{padding:20px}\n<<<END>>>`,
+    );
+    const res = await build(a, id, 'make the button bigger').expect(200);
+    expect(res.body as string).toContain('event: file-skipped');
+    expect(res.body as string).toContain('only part of this file');
+    const after = await get(a, `/apps/${id}`).expect(200);
+    expect(after.body.files.find((f: { path: string }) => f.path === 'styles.css').content).toBe(full);
+  });
+
   it('gives the builder one fix-up pass for problems a person would notice, and only new ones', async () => {
     const id = (await send(a, 'post', '/apps', { name: 'Q' }).expect(200)).body.id as string;
     const broken = (year: number) =>
