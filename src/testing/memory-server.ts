@@ -6,7 +6,7 @@ import { createMemoryApp } from './memory-app.js';
  * For frontend work and demos without MongoDB. Sign-up codes are printed here
  * (and written to CODES_FILE as JSON when set). Everything is lost on restart.
  *
- * Env: PORT (4000), FAKE_PLAN (free|pro), FAKE_CREDITS (100), DEMO_DELAY_MS (30), DEMO_IMAGE_DELAY_MS (1500), CODES_FILE.
+ * Env: OPENAI_API_KEY (real OpenAI models instead of the stand-in), OPENAI_GPT_MODEL (gpt-4o), PORT (4000), FAKE_PLAN (free|pro), FAKE_CREDITS (100), DEMO_DELAY_MS (30), DEMO_IMAGE_DELAY_MS (1500), CODES_FILE.
  */
 const codes: Record<string, string> = {};
 const app = await createMemoryApp({

@@ -330,14 +330,42 @@ export function qualityIssues(files: AppFile[], now = new Date()): string[] {
       );
     if (label && (named || sounds)) boxes.add(label);
   }
+  // An empty box whose class says it stands in for a picture or a map, painted as a flat grey block.
+  const css = files
+    .filter((f) => f.path.endsWith('.css'))
+    .map((f) => f.content)
+    .join('\n');
+  for (const m of html.matchAll(
+    /<(div|span|figure)\b[^>]*class=["']([^"']*(?:placeholder|img-ph|image-box|map-box)[^"']*)["'][^>]*>\s*<\/\1>/gi,
+  )) {
+    const cls = m[2]!.split(/\s+/).find((c) => /placeholder|img-ph|image-box|map-box/i.test(c))!;
+    const rule = new RegExp(`\\.${cls.replace(/[-]/g, '\\-')}[^{]*\\{([^}]*)\\}`, 'i').exec(css)?.[1] ?? '';
+    // A gradient or an image in its CSS counts as a drawn visual; a flat colour does not.
+    if (!/gradient|url\(|<svg|mask|clip-path/i.test(rule)) boxes.add(`an empty .${cls} box`);
+  }
   if (boxes.size)
     out.push(
-      `These are grey boxes with a label instead of a real visual: ${[...boxes].map((b) => `"${b}"`).join(', ')}. Replace each with an illustration made in CSS or inline SVG that fits the business (for a map: a simple drawn map card with the address and a link to open it in maps).`,
+      `These are flat grey boxes where a picture or map should be: ${[...boxes].map((b) => `"${b}"`).join(', ')}. Replace each with an illustration made in CSS or inline SVG that fits the business (for a map: a simple drawn map card with the address and a link to open it in maps).`,
     );
 
   if (/lorem ipsum|your text here|\bTODO\b|placeholder text/i.test(text(html)))
     out.push(
       'There is filler text (lorem ipsum, "your text here" or TODO). Write real, specific text instead.',
+    );
+
+  const h1 = text(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i.exec(html)?.[1] ?? '');
+  if (/^(?:welcome to\b|welcome!?$|hello\b)/i.test(h1))
+    out.push(
+      `The main headline "${h1}" is generic. Write one that says what the visitor gets from this business, in at most 10 words.`,
+    );
+
+  if (
+    css &&
+    /<form\b/i.test(html) &&
+    !/(?:^|[\s,}])(?:input|textarea|select|\.field|\.form)[^{]*\{/im.test(css)
+  )
+    out.push(
+      'The form has no styling: labels and fields sit unstyled in one line. Style it: each label above its field, full-width fields with padding, a border and rounded corners, a clear focus ring, and the send button underneath.',
     );
 
   const year = /(?:©|&copy;)\s*(\d{4})/i.exec(html)?.[1];
