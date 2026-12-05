@@ -348,6 +348,38 @@ export function qualityIssues(files: AppFile[], now = new Date()): string[] {
       `These are flat grey boxes where a picture or map should be: ${[...boxes].map((b) => `"${b}"`).join(', ')}. Replace each with an illustration made in CSS or inline SVG that fits the business (for a map: a simple drawn map card with the address and a link to open it in maps).`,
     );
 
+  const fillers = [
+    ...new Set(
+      [
+        ...text(html).matchAll(
+          /\b(?:Instructor|Teacher|Coach|Member|Person|Item|Product|Dish|Post|Article|Recipe|Service|Feature|Project|Review|Testimonial|Name|Title|Card|Plan|Class)\s+(?:[A-D1-4]|One|Two|Three)\b(?!\s*(?:hours?|minutes?|days?|weeks?|people|guests?)\b)/g,
+        ),
+      ].map((m) => m[0]),
+    ),
+  ];
+  if (fillers.length >= 2)
+    out.push(
+      `These are stand-in names, not real content: ${fillers.map((f) => `"${f}"`).join(', ')}. Give each a believable, specific name and a line of detail that fits this business.`,
+    );
+
+  // A section that is little more than its heading (the blog "Posts" page with only a search box).
+  const thin: string[] = [];
+  for (const m of html.matchAll(/<section\b[^>]*\bid=["']?([^"'\s>]+)[^>]*>([\s\S]*?)<\/section>/gi)) {
+    const body = m[2]!;
+    const heading = text(/<h[1-3]\b[^>]*>([\s\S]*?)<\/h[1-3]>/i.exec(body)?.[1] ?? '');
+    const rest = text(
+      body
+        .replace(/<h[1-3]\b[^>]*>[\s\S]*?<\/h[1-3]>/gi, ' ')
+        .replace(/<(form|svg|script|style)\b[\s\S]*?<\/\1>/gi, ' '),
+    );
+    const hasForm = /<form\b/i.test(body);
+    if (rest.length < (hasForm ? 0 : 60) && !/^(?:home|top|hero)$/i.test(m[1]!)) thin.push(heading || m[1]!);
+  }
+  if (thin.length)
+    out.push(
+      `These sections are nearly empty: ${thin.map((t) => `"${t}"`).join(', ')}. Fill each with the real content its page is for (for example 4 to 6 posts with a title, date and short summary for a blog, the class timetable for a studio, the dishes and prices for a menu).`,
+    );
+
   if (/lorem ipsum|your text here|\bTODO\b|placeholder text/i.test(text(html)))
     out.push(
       'There is filler text (lorem ipsum, "your text here" or TODO). Write real, specific text instead.',

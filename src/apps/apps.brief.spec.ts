@@ -95,12 +95,26 @@ describe('quality check', () => {
     expect(issues).toContain('"Welcome to Crumb & Co!" is generic');
     expect(issues).toContain('The form has no styling');
   });
+  it('catches stand-in names and nearly empty sections (real yoga and blog builds)', () => {
+    const files = [
+      {
+        path: 'index.html',
+        content:
+          '<section id="about"><h2>About</h2><p>Meet our experienced instructors dedicated to your wellness.</p><div>Instructor A</div><div>Instructor B</div><div>Instructor C</div></section><section id="posts"><h2>Posts</h2><input placeholder="Search for ingredients..."></section><section id="contact"><h2>Contact</h2><form><input></form></section><p>Open 2 hours a day, class 1 hours</p>',
+      },
+    ];
+    const issues = qualityIssues(files, new Date('2026-12-06')).join('\n');
+    expect(issues).toContain('"Instructor A", "Instructor B", "Instructor C"');
+    expect(issues).toContain('nearly empty: "Posts"');
+    expect(issues).not.toContain('"Contact"');
+    expect(issues).not.toContain('Class 1');
+  });
   it('leaves working buttons, forms and real links alone', () => {
     const files = [
       {
         path: 'index.html',
         content:
-          '<nav><a href="#top">Top</a><a href="#c">Contact</a></nav><button id="menu">Menu</button><button data-open-cart>Cart</button><button data-close-sheet>Done</button><form><button>Send</button></form><section id="c"><p>Map of the area is below</p></section><footer>&copy; 2026</footer>',
+          '<nav><a href="#top">Top</a><a href="#c">Contact</a></nav><button id="menu">Menu</button><button data-open-cart>Cart</button><button data-close-sheet>Done</button><form><button>Send</button></form><section id="c"><p>Map of the area is below, with the address, parking tips and the nearest bus stop.</p></section><footer>&copy; 2026</footer>',
       },
       {
         path: 'app.js',
