@@ -23,7 +23,7 @@ import {
   injectBase,
   contentType,
 } from './apps.publish.js';
-import { PLAN_SYSTEM, briefSchema, planPrompt, type Brief } from './apps.brief.js';
+import { PLAN_SYSTEM, fromPlanOutput, planOutputSchema, planPrompt, type Brief } from './apps.brief.js';
 import {
   systemFor,
   BuildParser,
@@ -334,14 +334,14 @@ export class AppsService {
           content: planPrompt(a.kind === 'mobile' ? 'mobile' : 'website', input.request, a.brief),
         },
       ],
-      schema: briefSchema,
+      schema: planOutputSchema,
       key: `app-plan:${id}:${new Types.ObjectId().toHexString()}`,
       ref: { kind: 'app', id },
       requestId,
       abortSignal: signal,
       maxOutputTokens: 2_500,
     });
-    const brief = result.object;
+    const brief = fromPlanOutput(result.object);
     const $set: Record<string, unknown> = { brief };
     if (!a.files.length) $set.name = brief.name.slice(0, 120);
     await this.apps.updateOne({ _id: a._id }, { $set, $inc: { credits: result.credits } });

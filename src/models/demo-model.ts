@@ -44,7 +44,9 @@ export class DemoLanguageModel implements LanguageModelV4 {
     const text = this.answer(options);
     const all = text.match(/\S+\s*/g) ?? [text];
     // Four words per tick keeps the typing feel without making a long page take half a minute.
-    const words = Array.from({ length: Math.ceil(all.length / 4) }, (_, i) => all.slice(i * 4, i * 4 + 4).join(''));
+    const words = Array.from({ length: Math.ceil(all.length / 4) }, (_, i) =>
+      all.slice(i * 4, i * 4 + 4).join(''),
+    );
     const delay = this.delayMs;
     const signal = options.abortSignal;
     const stream = new ReadableStream<LanguageModelV4StreamPart>({
@@ -155,7 +157,14 @@ function sampleObject(options: LanguageModelV4CallOptions): unknown {
   if (schema?.properties && 'audience' in schema.properties && 'pages' in schema.properties) {
     const said = lastUserText(options);
     const asked = /"""\n([\s\S]*?)\n"""/.exec(said)?.[1] ?? said;
-    return sampleBrief(/a phone app/.test(said) ? 'mobile' : 'website', asked, parsePlan(said));
+    const b = sampleBrief(/a phone app/.test(said) ? 'mobile' : 'website', asked, parsePlan(said));
+    // Like a real model under strict structured output: every field present, null when not decided.
+    return {
+      ...b,
+      type: b.type ?? null,
+      sections: b.sections ?? null,
+      look: { ...b.look, fonts: b.look.fonts ?? null, layout: b.look.layout ?? null },
+    };
   }
   if (schema?.properties && 'memories' in schema.properties) return sampleMemories(lastUserText(options));
   if (schema?.properties && 'jackSteps' in schema.properties)

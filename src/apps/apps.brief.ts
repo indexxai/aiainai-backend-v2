@@ -47,6 +47,57 @@ export const briefSchema = z.object({
 });
 export type Brief = z.infer<typeof briefSchema>;
 
+/**
+ * What the model fills in when it plans. OpenAI's strict structured output needs every field to be
+ * present, so the optional fields of a saved plan are required here and may be null ("not decided").
+ */
+const planOutputShape = briefSchema.extend({
+  type: briefSchema.shape.type
+    .unwrap()
+    .nullable()
+    .describe('The kind of site or app (its id from the list), or null'),
+  sections: briefSchema.shape.sections
+    .unwrap()
+    .nullable()
+    .describe('For each page, the blocks inside it in order, in plain words, or null'),
+  look: briefSchema.shape.look.extend({
+    fonts: briefSchema.shape.look.shape.fonts
+      .unwrap()
+      .nullable()
+      .describe('serif, sans, rounded or mono, or null'),
+    layout: briefSchema.shape.look.shape.layout
+      .unwrap()
+      .nullable()
+      .describe('split, center, left-visual or poster, or null'),
+  }),
+});
+/** A model that leaves a field out instead of sending null is fine too. */
+const fillNulls = (v: unknown) => {
+  if (!v || typeof v !== 'object') return v;
+  const o = v as Record<string, unknown>;
+  const look = o.look && typeof o.look === 'object' ? (o.look as Record<string, unknown>) : undefined;
+  return {
+    ...o,
+    type: o.type ?? null,
+    sections: o.sections ?? null,
+    ...(look ? { look: { ...look, fonts: look.fonts ?? null, layout: look.layout ?? null } } : {}),
+  };
+};
+export const planOutputSchema = z.preprocess(fillNulls, planOutputShape);
+export type PlanOutput = z.infer<typeof planOutputShape>;
+
+/** A model's plan as a saved plan: "null" fields are simply left out. */
+export function fromPlanOutput(o: PlanOutput): Brief {
+  const { type, sections, look, ...rest } = o;
+  const { fonts, layout, ...lookRest } = look;
+  return {
+    ...rest,
+    ...(type ? { type } : {}),
+    ...(sections?.length ? { sections } : {}),
+    look: { ...lookRest, ...(fonts ? { fonts } : {}), ...(layout ? { layout } : {}) },
+  };
+}
+
 const WORDS_TO_AVOID =
   'API, backend, frontend, database, framework, responsive, CSS, HTML, JavaScript, deploy, hosting, SEO, CTA, UX, UI, component, schema, endpoint, authentication';
 
