@@ -158,7 +158,11 @@ export class GatewayService {
         });
 
         let aborted = false;
+        const seen: Record<string, number> = {};
+        let finishReason = '';
         for await (const part of result.fullStream) {
+          seen[part.type] = (seen[part.type] ?? 0) + 1;
+          if (part.type === 'finish') finishReason = String(part.finishReason);
           if (part.type === 'text-delta' && part.text) {
             produced = true;
             written += part.text;
@@ -174,6 +178,17 @@ export class GatewayService {
           } else if (part.type === 'error') {
             throw part.error;
           }
+        }
+        // A model that "finishes" without writing a word (e.g. its whole allowance went on hidden
+        // reasoning) has not answered: no charge, and Auto moves on to the next model.
+        if (finished && !aborted && !produced) {
+          this.logger.warn(
+            { model: model.key, parts: seen, finishReason, tokens, requestId: req.requestId },
+            'Model finished without any text',
+          );
+          throw new Error(
+            `The model finished without writing anything (${finishReason || 'no reason given'})`,
+          );
         }
         state = finished && !aborted ? 'ok' : 'stopped';
       } catch (err) {
