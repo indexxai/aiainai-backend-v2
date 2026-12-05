@@ -210,6 +210,15 @@ describe('apps over HTTP', () => {
     const n = seen.length;
     await build(a, id, 'change the colour').expect(200);
     expect(seen.length - n).toBe(1);
+
+    // a chat change that adds a page is kept (no repair pass), and the plan follows it
+    queue.push(`Added.\n${nav('<a href="#c">Contact</a><a href="#faq">FAQ</a>')}`);
+    const m = seen.length;
+    await build(a, id, 'add an FAQ page').expect(200);
+    expect(seen.length - m).toBe(1);
+    const after = await get(a, `/apps/${id}`).expect(200);
+    expect(after.body.files[0].content).toContain('FAQ');
+    expect(after.body.brief.pages.map((p: { name: string }) => p.name)).toEqual(['Home', 'Contact', 'FAQ']);
   });
 
   it('plans first in plain words, names a new app, and builds from the approved plan', async () => {

@@ -22,6 +22,7 @@ describe('only the pages the person asked for', () => {
       'Contact',
     ]);
     expect(onlyPages('keep only home and contact')).toEqual(['Home', 'Contact']);
+    expect(onlyPages('only home classes and contact')).toEqual(['Home', 'Classes', 'Contact']);
     expect(onlyPages('make it green')).toBeNull();
     expect(onlyPages('a bakery site only for kids')).toBeNull();
   });
@@ -166,6 +167,11 @@ describe('chat edits really change the site', () => {
     expect(d.html).toContain('>Order today<');
     const e = edit(first, 'make the corners sharper');
     expect(e.files.find((f) => f.path === 'styles.css')!.content).toContain('--radius:4px');
+    const g = edit(first, 'Make the heading bigger');
+    expect(g.html).toContain('hero h-xl');
+    const k = edit(first, 'Add an FAQ page');
+    expect(k.html).toContain('>FAQ</a>');
+    expect(k.html).toContain('class="faq"');
     const f = edit(first, 'use a dark theme');
     expect(f.files.find((x) => x.path === 'styles.css')!.content).toContain('--bg:#111114');
   });
@@ -177,5 +183,14 @@ describe('chat edits really change the site', () => {
     const b = edit(second, 'rename the site to Crumb');
     expect(b.html).toContain('Bread for everyone');
     expect(b.html).toContain('Crumb');
+  });
+});
+
+describe('what goes inside each page follows the pages', () => {
+  it('drops the blocks of pages that were removed', () => {
+    const b = sampleBrief('website', 'a yoga studio website\n\nChange wanted: only home classes and contact');
+    expect(b.pages.map((p) => p.name)).toEqual(['Home', 'Classes', 'Contact']);
+    expect(b.sections?.map((s) => s.page)).toEqual(['Home', 'Classes', 'Contact']);
+    expect(b.sections?.[1]?.blocks).toEqual(['Timetable with prices']);
   });
 });

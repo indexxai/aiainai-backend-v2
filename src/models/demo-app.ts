@@ -213,7 +213,8 @@ function applyChanges(b: SampleBrief, changes: string[]): SampleBrief {
     for (const m of c.matchAll(
       /\badd(?:\s+(?:a|an|the))?\s+([a-z' -]{2,28}?)\s*(?:page|screen|section|tab)?(?=\s+(?:and|with|too|please|to)\b|[,.;]|$)/gi,
     )) {
-      const nm = title(m[1]!.trim());
+      const raw = m[1]!.trim();
+      const nm = /^faqs?$/i.test(raw) ? 'FAQ' : title(raw);
       if (nm && !b.pages.some((p) => p.name.toLowerCase() === nm.toLowerCase()))
         b.pages = [
           ...b.pages.slice(0, -1),
@@ -289,12 +290,28 @@ export function sampleBrief(
     }
     if (prev.name) brief.questions = [];
   }
-  return rest.length
+  const out = rest.length
     ? applyChanges(
         brief,
         rest.flatMap((r) => r.split(/;\s+/)),
       )
     : brief;
+  return syncSections(out);
+}
+
+/** Keeps "what goes inside each page" in step with the pages, after pages were added or removed. */
+function syncSections(b: SampleBrief): SampleBrief {
+  if (!b.type) return b;
+  const pb = playbookById(b.type);
+  const low = (x: string) => x.toLowerCase();
+  b.sections = b.pages.map((pg) => ({
+    page: pg.name,
+    blocks: b.sections?.find((x) => low(x.page) === low(pg.name))?.blocks ??
+      pb.pages.find((x) => low(x.name) === low(pg.name))?.sections ?? [
+        pg.what.length > 3 ? pg.what.slice(0, 80) : 'Content for this page',
+      ],
+  }));
+  return b;
 }
 
 const PAGE_WORDS = /\b(?:pages?|screens?|sections?|tabs?)\b/gi;
@@ -317,6 +334,13 @@ export function onlyPages(text: string): string[] | null {
         .trim(),
     )
     .filter(Boolean);
+  const ONE =
+    /^(?:home|about|contact|menu|gallery|blog|posts|shop|services|pricing|faq|classes|courses|team|reviews|portfolio|work|projects|schedule|events|booking|treatments|listings|stays|rooms)$/i;
+  const split = names.flatMap((n) => {
+    const words = n.split(/\s+/);
+    return words.length > 1 && words.every((w) => ONE.test(w)) ? words : [n];
+  });
+  names.splice(0, names.length, ...split);
   if (!names.length || names.length > 8) return null;
   if (names.some((n) => n.split(' ').length > 3 || n.length > 28)) return null;
   const aboutPages = /\b(?:pages?|screens?|sections?|tabs?)\b/i.test(t);
@@ -333,6 +357,10 @@ const PAGE_WHAT: [RegExp, string][] = [
   [/gallery|work|portfolio|projects?/i, 'A grid of pictures and examples'],
   [/blog|posts?|articles?|news/i, 'The latest posts, newest first'],
   [/faq|questions/i, 'Quick answers to common questions'],
+  [/classes|courses|schedule|timetable/i, 'What is on, with times and prices'],
+  [/treatments|listings|stays|rooms|events/i, 'What is on offer, with clear details'],
+  [/team|people|staff/i, 'The people behind it'],
+  [/booking|book|reservations?/i, 'A simple way to book'],
   [/shop|products?|store/i, 'Products to browse and order'],
   [/services?|offer/i, 'The main things people can get, as simple cards'],
 ];
@@ -670,6 +698,7 @@ interface Parsed {
   cta?: string;
   radius?: number;
   btn?: string;
+  h1size?: string;
 }
 
 function parsePrompt(user: string): Parsed {
@@ -1117,7 +1146,7 @@ function website(p: Parsed): string {
   })();
   const centered = layout === 'center';
   const poster = layout === 'poster';
-  const heroCls = `${centered ? ' center' : ''}${layout === 'left-visual' ? ' flip' : ''}${poster ? ' poster' : ''}`;
+  const heroCls = `${p.h1size === 'xl' ? ' h-xl' : p.h1size === 'sm' ? ' h-sm' : ''}${centered ? ' center' : ''}${layout === 'left-visual' ? ' flip' : ''}${poster ? ' poster' : ''}`;
 
   const css = `:root{--bg:${t.bg};--brand:${t.brand};--accent:${t.accent};--text:${t.text};--muted:${t.muted};--surface:${t.surface};--line:${t.line};--on-brand:${t.onBrand};--radius:${radius}px;--btn-r:${btnR};--display:${display};--body:${bodyFont};--shadow:0 1px 2px rgba(0,0,0,.06),0 12px 32px -12px rgba(0,0,0,.25)}
 *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--bg);color:var(--text);font:1.0625rem/1.6 var(--body);-webkit-font-smoothing:antialiased}
@@ -1139,7 +1168,7 @@ nav{display:flex;gap:26px;color:var(--muted);font-size:.95rem;margin-left:auto;m
 .hero:before,.hero:after{content:"";position:absolute;border-radius:50%;filter:blur(70px);opacity:.5;z-index:0}
 .hero:before{width:420px;height:420px;background:var(--brand);top:-120px;right:-80px}.hero:after{width:340px;height:340px;background:var(--accent);bottom:-140px;left:-80px;opacity:.35}
 .hero .wrap{position:relative;z-index:1;display:grid;grid-template-columns:1.1fr .9fr;gap:48px;align-items:center}
-.hero.flip .visual{order:-1;justify-self:start}.hero.flip .wrap{grid-template-columns:.9fr 1.1fr}.hero.poster .wrap{grid-template-columns:1fr}.hero.poster h1{font-size:clamp(3rem,9vw,7rem);line-height:.98}.hero.poster .lead{max-width:42rem}.strip{display:flex;flex-wrap:wrap;gap:10px;margin:36px 0 0;padding:0;list-style:none}.strip li{padding:8px 16px;border-radius:999px;border:1px solid var(--line);background:var(--surface);font-size:.9rem;color:var(--muted)}
+.hero.h-xl h1{font-size:clamp(3rem,7vw + 1rem,6.2rem)}.hero.h-sm h1{font-size:clamp(2rem,3.4vw + 1rem,3.2rem)}.hero.flip .visual{order:-1;justify-self:start}.hero.flip .wrap{grid-template-columns:.9fr 1.1fr}.hero.poster .wrap{grid-template-columns:1fr}.hero.poster h1{font-size:clamp(3rem,9vw,7rem);line-height:.98}.hero.poster .lead{max-width:42rem}.strip{display:flex;flex-wrap:wrap;gap:10px;margin:36px 0 0;padding:0;list-style:none}.strip li{padding:8px 16px;border-radius:999px;border:1px solid var(--line);background:var(--surface);font-size:.9rem;color:var(--muted)}
 .hero.center .wrap{grid-template-columns:1fr;text-align:center;justify-items:center}.hero.center .lead{margin-inline:auto}.hero.center .cta{justify-content:center}
 .eyebrow{display:inline-block;padding:6px 14px;border-radius:999px;background:var(--surface);border:1px solid var(--line);font-size:.85rem;color:var(--muted);margin-bottom:20px}
 h1,h2,h3{font-family:var(--display)}
@@ -1202,7 +1231,7 @@ document.querySelectorAll('.add').forEach(b=>b.addEventListener('click',()=>{if(
 `;
   const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="${esc(p.summary)}"><meta name="theme-color" content="${t.bg}"><title>${esc(p.name)}</title><link rel="stylesheet" href="styles.css"></head>
-<body data-kind="${arch}" data-fonts="${fonts}" data-layout="${layout}" data-seed="${esc(p.seed ?? String(seed))}">
+<body data-kind="${arch}" data-fonts="${fonts}" data-layout="${layout}" data-seed="${esc(p.seed ?? String(seed))}"${p.h1size ? ` data-h1="${p.h1size}"` : ''}>
 <header><div class="wrap bar"><a class="logo" href="#top"><span class="mark"></span>${esc(p.name)}</a><nav aria-label="Main">${nav}</nav><a class="btn primary" href="${target}">${esc(cta)}</a><button class="menu" aria-label="Menu" aria-expanded="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button></div></header>
 <main id="top">
 <div class="hero${heroCls}"><div class="wrap"><div><span class="eyebrow reveal">${esc(copy.eyebrow)}</span><h1 class="reveal" style="--d:80ms">${copy.h1(esc(p.name))}</h1><p class="lead reveal" style="--d:160ms">${esc(p.summary)}</p><div class="cta reveal" style="--d:240ms"><a class="btn primary" href="${target}">${esc(cta)}</a>${first ? `<a class="btn ghost" href="${second}">${esc(label(copy.second, 24))}</a>` : ''}</div>${
@@ -1313,6 +1342,7 @@ function fromFiles(user: string, p: Parsed): Parsed | null {
   const fonts = /data-fonts="([a-z]+)"/.exec(head)?.[1];
   const layout = /data-layout="([a-z-]+)"/.exec(head)?.[1];
   const seed = /data-seed="([a-z0-9]+)"/i.exec(head)?.[1];
+  const h1size = /data-h1="(xl|sm)"/.exec(head)?.[1];
   const radius = /--radius:(\d+)px;--btn-r:([^;]+);/.exec(head);
   const h1 = /<h1 class="reveal"[^>]*>(.*?)<\/h1>/s.exec(head)?.[1];
   const cta = /<div class="cta[^"]*"[^>]*><a class="btn primary" href="[^"]*">([^<]*)<\/a>/.exec(head)?.[1];
@@ -1328,6 +1358,7 @@ function fromFiles(user: string, p: Parsed): Parsed | null {
     fonts,
     layout,
     seed,
+    h1size,
     radius: radius ? Number(radius[1]) : undefined,
     btn: radius?.[2],
     headline: h1 && dflt && h1 !== dflt ? h1 : undefined,
@@ -1375,6 +1406,7 @@ function applyEdit(p: Parsed): { parsed: Parsed; did: string[] } {
   let cta = p.cta;
   let radius = p.radius;
   let btn = p.btn;
+  let h1size = p.h1size;
   for (const c of lines) {
     const h =
       /\b(?:change|set|make|update|rewrite)\s+(?:the\s+)?(?:main\s+)?(?:headline|heading|hero\s+(?:title|text|headline)|tagline|h1)\s+(?:to|as|into|say)\s+(.+)$/i.exec(
@@ -1400,9 +1432,25 @@ function applyEdit(p: Parsed): { parsed: Parsed; did: string[] } {
       radius = 28;
       did.push('made the corners rounder');
     }
-    if (/\b(?:sharp(?:er)?|square[ds]?|less\s+round(?:ed)?)\s+(?:corners?|edges?|cards?)|\b(?:corners?|edges?|cards?)\s+(?:sharper|squarer|square[ds]?)/i.test(c)) {
+    if (
+      /\b(?:sharp(?:er)?|square[ds]?|less\s+round(?:ed)?)\s+(?:corners?|edges?|cards?)|\b(?:corners?|edges?|cards?)\s+(?:sharper|squarer|square[ds]?)/i.test(
+        c,
+      )
+    ) {
       radius = 4;
       did.push('made the corners sharper');
+    }
+    if (
+      /\b(?:heading|headline|title|hero text)\b.*\b(?:bigger|larger|huge)|\b(?:bigger|larger|huge)\s+(?:heading|headline|title)/i.test(
+        c,
+      )
+    ) {
+      h1size = 'xl';
+      did.push('made the heading bigger');
+    }
+    if (/\b(?:heading|headline|title)\b.*\bsmaller|\bsmaller\s+(?:heading|headline|title)/i.test(c)) {
+      h1size = 'sm';
+      did.push('made the heading smaller');
     }
     if (/\b(?:pill|round(?:ed)?)\s+buttons?/i.test(c)) {
       btn = '999px';
@@ -1436,6 +1484,7 @@ function applyEdit(p: Parsed): { parsed: Parsed; did: string[] } {
       cta,
       radius,
       btn,
+      h1size,
     },
     did,
   };

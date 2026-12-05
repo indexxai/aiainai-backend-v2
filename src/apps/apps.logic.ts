@@ -274,3 +274,21 @@ export function planFidelity(files: AppFile[], pages: string[]): { extra: string
     missing: want.filter((n) => !links.includes(n)),
   };
 }
+
+/** The page names in the site's main menu (Home first), as written, or null when there is no menu. */
+export function navPages(files: AppFile[]): string[] | null {
+  const html = files.find((f) => f.path === 'index.html')?.content ?? '';
+  const nav = /<nav[^>]*>([\s\S]*?)<\/nav>/i.exec(html)?.[1];
+  if (!nav) return null;
+  const names = [...nav.matchAll(/<a\s[^>]*>([^<]+)<\/a>/gi)]
+    .map((m) =>
+      m[1]!
+        .replace(/&amp;/g, '&')
+        .replace(/&#39;|&apos;/g, "'")
+        .replace(/&quot;/g, '"')
+        .trim(),
+    )
+    .filter(Boolean);
+  if (!names.length) return null;
+  return ['Home', ...names.filter((n) => n.toLowerCase() !== 'home')].slice(0, 8);
+}
