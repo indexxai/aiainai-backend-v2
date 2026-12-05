@@ -400,6 +400,28 @@ export function qualityIssues(files: AppFile[], now = new Date()): string[] {
       'The form has no styling: labels and fields sit unstyled in one line. Style it: each label above its field, full-width fields with padding, a border and rounded corners, a clear focus ring, and the send button underneath.',
     );
 
+  // Marked hidden in the HTML but shown anyway, because a class sets display (an "Add" sheet open on load).
+  if (!/\[hidden\][^{]*\{[^}]*display\s*:\s*none/i.test(css)) {
+    const shown = new Set<string>();
+    for (const m of html.matchAll(/<\w+\b([^>]*)>/g)) {
+      const attrs = m[1]!;
+      if (!/\shidden(?:\s|=|$)/i.test(attrs)) continue;
+      const classes = (/\bclass=["']([^"']+)["']/i.exec(attrs)?.[1] ?? '').split(/\s+/).filter(Boolean);
+      for (const c of classes)
+        if (
+          new RegExp(
+            `\\.${c.replace(/[-]/g, '\\-')}(?![\\w-])[^{,]*\\{[^}]*display\\s*:\\s*(?!none)`,
+            'i',
+          ).test(css)
+        )
+          shown.add(c);
+    }
+    if (shown.size)
+      out.push(
+        `These are marked hidden but show anyway, because their CSS sets display: ${[...shown].map((c) => `.${c}`).join(', ')}. Add [hidden] { display: none !important; } near the top of the CSS so they stay hidden until opened.`,
+      );
+  }
+
   const year = /(?:©|&copy;)\s*(\d{4})/i.exec(html)?.[1];
   if (year && Number(year) < now.getFullYear())
     out.push(`The footer says © ${year}. Use the current year (${now.getFullYear()}).`);

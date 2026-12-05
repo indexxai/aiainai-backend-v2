@@ -109,6 +109,20 @@ describe('quality check', () => {
     expect(issues).not.toContain('"Contact"');
     expect(issues).not.toContain('Class 1');
   });
+  it('catches a sheet that is marked hidden but shown by its CSS (real gpt-4.1 phone app)', () => {
+    const html = {
+      path: 'index.html',
+      content: '<div class="sheet-mask" hidden></div><div class="sheet" hidden><h2>Add Habit</h2></div>',
+    };
+    const bad = {
+      path: 'styles.css',
+      content: '.sheet-mask{display:none}\n.sheet { position: fixed; display: flex; }',
+    };
+    expect(qualityIssues([html, bad]).join('\n')).toContain('.sheet');
+    expect(qualityIssues([html, bad]).join('\n')).not.toContain('.sheet-mask');
+    const good = { ...bad, content: `[hidden] { display: none !important; }\n${bad.content}` };
+    expect(qualityIssues([html, good]).join('\n')).not.toContain('marked hidden');
+  });
   it('leaves working buttons, forms and real links alone', () => {
     const files = [
       {

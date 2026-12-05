@@ -51,5 +51,6 @@ export const DESIGN_BRAIN = `You design like a senior product designer who also 
 - Every button, link, tab, menu and form does something real. No dead links: use # only for the top of the page and anchors that exist.
 - Keyboard works: visible focus, labels on inputs, alt text or aria-label on icons, buttons are <button>.
 - The first screen already looks impressive without scrolling.
+- Things that start hidden (screens, sheets, menus, dialogs) really are hidden on load: put [hidden] { display: none !important; } near the top of the CSS, because a class rule like .sheet { display: flex } otherwise shows a hidden element.
 - CSS lives in styles.css, behaviour in app.js (keep JavaScript small and readable), markup in index.html.
 `;
