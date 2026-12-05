@@ -17,6 +17,12 @@ export class BriefLookDto {
   @ApiProperty() mood!: string;
   @ApiProperty({ type: [BriefColorDto] }) colors!: BriefColorDto[];
   @ApiProperty() style!: string;
+  @ApiPropertyOptional({ description: 'serif, sans, rounded or mono' }) fonts?: string;
+  @ApiPropertyOptional({ description: 'split, center, left-visual or poster' }) layout?: string;
+}
+export class BriefSectionDto {
+  @ApiProperty() page!: string;
+  @ApiProperty({ type: [String] }) blocks!: string[];
 }
 /** The plan Jack writes before building, in everyday words. */
 export class BriefDto {
@@ -26,6 +32,8 @@ export class BriefDto {
   @ApiProperty() goal!: string;
   @ApiProperty({ type: [BriefPageDto] }) pages!: BriefPageDto[];
   @ApiProperty({ type: [String] }) features!: string[];
+  @ApiPropertyOptional({ description: 'The kind of site, e.g. bakery' }) type?: string;
+  @ApiPropertyOptional({ type: [BriefSectionDto] }) sections?: BriefSectionDto[];
   @ApiProperty({ type: BriefLookDto }) look!: BriefLookDto;
   @ApiProperty({ type: [String] }) content!: string[];
   @ApiProperty({ type: [String] }) assumptions!: string[];

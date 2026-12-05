@@ -241,7 +241,13 @@ export class AppsService {
         const clash = await this.apps
           .findOne({ publishedOwner: owner, publishedSlug: wantSlug }, { _id: 1 })
           .lean();
-        if (clash || RESERVED.has(wantSlug))
+        if (RESERVED.has(wantSlug))
+          throw new AppError(
+            'conflict',
+            'That address is kept for Jack’s own pages. Pick another.',
+            HttpStatus.CONFLICT,
+          );
+        if (clash)
           throw new AppError('conflict', 'You already use that address. Pick another.', HttpStatus.CONFLICT);
         slug = wantSlug;
       } else {
