@@ -221,6 +221,32 @@ describe('apps over HTTP', () => {
     expect(after.body.brief.pages.map((p: { name: string }) => p.name)).toEqual(['Home', 'Contact', 'FAQ']);
   });
 
+  it('rewrites a file that was cut off when the answer ran out of room', async () => {
+    const id = (await send(a, 'post', '/apps', { name: 'Cut' }).expect(200)).body.id as string;
+    const good =
+      '<h1>Fresh bread daily</h1><p>Sourdough, croissants and cakes baked every morning in Lahore.</p>';
+    queue.push(
+      `Building.\n<<<FILE README.md>>>\n# Cut\n<<<END>>>\n<<<FILE index.html>>>\n<h1>Fresh bre`,
+      `Again.\n<<<FILE index.html>>>\n${good}\n<<<END>>>`,
+    );
+    const n = seen.length;
+    await build(a, id, 'build it').expect(200);
+    expect(seen.length - n).toBe(2);
+    expect(String(seen.at(-1)!.messages[0]!.content)).toContain('cut off while writing index.html');
+    const one = await get(a, `/apps/${id}`).expect(200);
+    expect(one.body.status).toBe('ready');
+    expect(one.body.files.find((f: { path: string }) => f.path === 'index.html').content).toContain(
+      'Fresh bread daily',
+    );
+
+    // cut off twice: the person is told what happened instead of getting a silent half-site
+    const id2 = (await send(a, 'post', '/apps', { name: 'Cut2' }).expect(200)).body.id as string;
+    queue.push(`B.\n<<<FILE index.html>>>\n<h1>Fre`, `B.\n<<<FILE index.html>>>\n<h1>Fre`);
+    await build(a, id2, 'build it').expect(200);
+    const two = await get(a, `/apps/${id2}`).expect(200);
+    expect(two.body.error).toContain('ran out of room while writing index.html');
+  });
+
   it('keeps the whole file when the model sends only part of it', async () => {
     const id = (await send(a, 'post', '/apps', { name: 'P' }).expect(200)).body.id as string;
     const full = `:root{--bg:#fff}\n${'.card{padding:24px}\n'.repeat(150)}`;

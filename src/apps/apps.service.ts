@@ -491,6 +491,7 @@ export class AppsService {
     }.bind(this);
 
     const seed = randomBytes(3).toString('hex');
+    let cut: string | null = null;
     // One model pass: the request goes to the builder and its files are saved as they complete.
     const pass = async function* (this: AppsService, request: string): AsyncGenerator<SseEvent> {
       const parser = new BuildParser();
@@ -507,7 +508,8 @@ export class AppsService {
         ref: { kind: 'app', id: id.toHexString() },
         requestId,
         abortSignal: signal,
-        maxOutputTokens: 16_000,
+        // Claude Sonnet writes a full multi-file site in about 15k tokens; leave room for richer ones.
+        maxOutputTokens: 32_000,
       })) {
         if (e.type === 'start') {
           yield {
@@ -521,11 +523,20 @@ export class AppsService {
           finished = e.outcome === 'ok';
         }
       }
+      // A file still open when the answer ended was cut off (out of room): it is not saved.
+      cut = parser.open;
       yield* apply(parser.finish());
     }.bind(this);
 
     try {
       yield* pass(input.request);
+      // Ran out of room mid-file: one more go for that file, written more compactly.
+      if (cut) {
+        const file = cut;
+        yield* pass(
+          `Your last answer was cut off while writing ${file}, so ${file} was not saved. Write ${file} again, complete from its first line to its last and more compactly (shorter copy, fewer repeated blocks, no comments), then any other files you had not written yet. Keep everything else exactly as it is.`,
+        );
+      }
       // The approved plan is the whole site. If the builder added pages nobody asked for (or left one
       // out), it gets one more go with the exact list, so the person never has to ask twice.
       // Only on the first build from the plan: a later chat change may add or remove pages on purpose.
@@ -571,6 +582,12 @@ export class AppsService {
       if (!(err instanceof AppError)) this.logger.error({ err, requestId }, 'App build failed');
     }
 
+    // Still cut off after the extra go, and that file does not exist at all: say so plainly.
+    if (!error && cut && !files.some((f) => f.path === cut))
+      error = {
+        code: 'incomplete',
+        message: `Jack ran out of room while writing ${cut}, so it was not saved. Ask Jack to "finish ${cut}" to complete it.`,
+      };
     const status = error
       ? changed.length || removed.length
         ? 'stopped'
