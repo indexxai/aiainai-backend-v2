@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Types, type Model } from 'mongoose';
@@ -477,6 +478,7 @@ export class AppsService {
       }
     }.bind(this);
 
+    const seed = randomBytes(3).toString('hex');
     // One model pass: the request goes to the builder and its files are saved as they complete.
     const pass = async function* (this: AppsService, request: string): AsyncGenerator<SseEvent> {
       const parser = new BuildParser();
@@ -488,7 +490,7 @@ export class AppsService {
         tool: 'apps',
         model: input.model ?? BEST,
         system: systemFor(app.kind),
-        messages: [{ role: 'user', content: buildPrompt(files, request, app.brief) }],
+        messages: [{ role: 'user', content: buildPrompt(files, request, app.brief, seed) }],
         key: `app:${id.toHexString()}:${new Types.ObjectId().toHexString()}`,
         ref: { kind: 'app', id: id.toHexString() },
         requestId,

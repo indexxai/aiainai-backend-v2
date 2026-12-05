@@ -79,8 +79,8 @@ describe('every kind of site is its own thing', () => {
     expect(b).toContain('worth your time');
     expect(a).not.toContain('class="posts"');
     expect(b).not.toContain('class="rows"');
-    expect(b).toContain('hero center');
-    expect(a).not.toContain('hero center');
+    expect(a).toContain('data-kind="bakery"');
+    expect(b).toContain('data-kind="blog"');
   });
 
   it('keeps the same look when a later change is asked', () => {
@@ -103,5 +103,79 @@ describe('planFidelity', () => {
       extra: ['how it works'],
       missing: ['about'],
     });
+  });
+});
+
+const edit = (first: ReturnType<typeof build>, request: string) => {
+  const answer = sampleBuild(BUILD_SYSTEM, buildPrompt(first.files, request, first.brief))!;
+  const p = new BuildParser();
+  const files = [...p.push(answer), ...p.finish()]
+    .filter((e) => e.type === 'file-end')
+    .map((e) => ({ path: (e as { path: string }).path, content: (e as { content: string }).content }));
+  return { lead: answer.split('\n')[0]!, html: files.find((f) => f.path === 'index.html')!.content, files };
+};
+
+describe('the AI knows what each kind of site looks like', () => {
+  const KINDS: [string, string][] = [
+    ['a website for my law firm', 'business'],
+    ['a website for my dental clinic', 'medical'],
+    ['a website for my yoga studio', 'wellness'],
+    ['a hair salon website with online booking', 'salon'],
+    ['a wedding website for our big day', 'event'],
+    ['a real estate agency website with properties', 'realestate'],
+    ['a plumbing company website', 'trades'],
+    ['a charity website to collect donations', 'nonprofit'],
+    ['a boutique hotel website', 'travel'],
+    ['a coding bootcamp website', 'education'],
+    ['a SaaS landing page', 'tech'],
+    ['an online store for candles', 'shop'],
+    ['a photography portfolio', 'portfolio'],
+  ];
+  it.each(KINDS)('%s is planned as a %s site with its own pages', (request, kind) => {
+    const r = build(request);
+    expect(r.brief.type).toBe(kind);
+    expect(r.html).toContain(`data-kind="${kind}"`);
+    expect(r.brief.sections?.length).toBe(r.pages.length);
+    for (const n of r.pages.filter((x) => x !== 'Home'))
+      expect(r.html).toContain(`<h2 class="reveal">${n}</h2>`);
+  });
+
+  it('gives different kinds different colours, fonts and tops', () => {
+    const looks = new Set(
+      KINDS.map(([q]) => {
+        const b = build(q).brief;
+        return `${b.look.colors[1]!.hex}|${b.look.fonts}|${b.look.layout}`;
+      }),
+    );
+    expect(looks.size).toBeGreaterThanOrEqual(10);
+  });
+});
+
+describe('chat edits really change the site', () => {
+  it('changes font, top layout, headline, button, corners and background', () => {
+    const first = build('a bakery website');
+    const a = edit(first, 'use a mono font');
+    expect(a.html).toContain('data-fonts="mono"');
+    expect(a.lead).toMatch(/mono font/);
+    const b = edit(first, 'make the hero centered');
+    expect(b.html).toContain('hero center');
+    const c = edit(first, 'change the headline to Bread for everyone');
+    expect(c.html).toContain('Bread for everyone');
+    expect(c.html).not.toContain('Warm bread');
+    const d = edit(first, 'change the button text to Order today');
+    expect(d.html).toContain('>Order today<');
+    const e = edit(first, 'make the corners sharper');
+    expect(e.files.find((f) => f.path === 'styles.css')!.content).toContain('--radius:4px');
+    const f = edit(first, 'use a dark theme');
+    expect(f.files.find((x) => x.path === 'styles.css')!.content).toContain('--bg:#111114');
+  });
+
+  it('keeps an earlier headline when a later change is asked', () => {
+    const first = build('a bakery website');
+    const a = edit(first, 'change the headline to Bread for everyone');
+    const second = { ...first, files: a.files };
+    const b = edit(second, 'rename the site to Crumb');
+    expect(b.html).toContain('Bread for everyone');
+    expect(b.html).toContain('Crumb');
   });
 });

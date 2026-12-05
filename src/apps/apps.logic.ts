@@ -1,5 +1,6 @@
 import { zipSync, strToU8 } from 'fflate';
 import { briefText, type Brief } from './apps.brief.js';
+import { playbookText } from './apps.playbooks.js';
 import { DESIGN_BRAIN } from './apps.design.js';
 
 /** Limits for one generated app. */
@@ -195,14 +196,23 @@ export function systemFor(kind: 'website' | 'mobile' | undefined): string {
 }
 
 /** The user's turn: the approved plan, the current files (so edits build on them) and the request. */
-export function buildPrompt(files: AppFile[], request: string, brief?: Brief | null): string {
+export function buildPrompt(files: AppFile[], request: string, brief?: Brief | null, seed?: string): string {
+  const knowhow = brief?.type
+    ? `What a ${brief.type} needs (use this knowledge):\n${playbookText(brief.type)}\n\n`
+    : '';
+  const fresh =
+    seed && !files.length
+      ? `Variation seed: ${seed}. This is a new build: use the seed to choose between equally good options (hero composition, order and shape of the blocks, card style, font pairing, corner roundness, copy voice), so two sites of the same kind never look alike.\n\n`
+      : files.length
+        ? 'This is a change to an existing design: keep its layout, fonts and colours unless the request says otherwise, and change only what was asked.\n\n'
+        : '';
   const plan = brief
     ? `Approved plan (build exactly this, in this style and these colours):\n${briefText(brief)}\n\nPage contract: the site has exactly these ${brief.pages.length} ${brief.pages.length === 1 ? 'page' : 'pages'}, in this order: ${brief.pages.map((p) => p.name).join(', ')}. Give each its own header link and section (or its own tab and screen in a phone app), and add no other page or section (the footer and the hero are fine). If the request below asks for a page to be added or removed, change the list accordingly.\n\n`
     : '';
   const current = files.length
     ? `Current files:\n\n${files.map((f) => `<<<FILE ${f.path}>>>\n${f.content}\n<<<END>>>`).join('\n')}\n\n`
     : 'There are no files yet.\n\n';
-  return `${plan}${current}Request: ${request}`;
+  return `${plan}${knowhow}${fresh}${current}Request: ${request}`;
 }
 
 /** The page title of index.html (what the person would call the site), or null. */
