@@ -83,7 +83,37 @@ const fillNulls = (v: unknown) => {
     ...(look ? { look: { ...look, fonts: look.fonts ?? null, layout: look.layout ?? null } } : {}),
   };
 };
-export const planOutputSchema = z.preprocess(fillNulls, planOutputShape);
+/**
+ * A model that writes a line a little too long (Claude often does) should not lose the whole plan:
+ * strings and lists longer than their limit are shortened to fit before the plan is checked.
+ */
+function clip(schema: z.ZodType, v: unknown): unknown {
+  const def = (schema as unknown as { _zod: { def: Record<string, unknown> } })._zod.def;
+  const checks = (def.checks ?? []) as { _zod: { def: { check: string; maximum?: number } } }[];
+  const max = checks.find((c) => c._zod.def.check === 'max_length')?._zod.def.maximum;
+  switch (def.type) {
+    case 'optional':
+    case 'nullable':
+      return v == null ? v : clip(def.innerType as z.ZodType, v);
+    case 'string': {
+      if (typeof v !== 'string' || !max) return v;
+      const t = v.trim();
+      return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t;
+    }
+    case 'array': {
+      if (!Array.isArray(v)) return v;
+      return (max ? v.slice(0, max) : v).map((x) => clip(def.element as z.ZodType, x));
+    }
+    case 'object': {
+      if (!v || typeof v !== 'object') return v;
+      const shape = def.shape as Record<string, z.ZodType>;
+      return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, shape[k] ? clip(shape[k], x) : x]));
+    }
+    default:
+      return v;
+  }
+}
+export const planOutputSchema = z.preprocess((v) => clip(planOutputShape, fillNulls(v)), planOutputShape);
 export type PlanOutput = z.infer<typeof planOutputShape>;
 
 /** A model's plan as a saved plan: "null" fields are simply left out. */
