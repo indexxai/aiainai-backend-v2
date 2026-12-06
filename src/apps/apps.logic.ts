@@ -209,10 +209,14 @@ export function buildPrompt(files: AppFile[], request: string, brief?: Brief | n
   const plan = brief
     ? `Approved plan (build exactly this, in this style and these colours):\n${briefText(brief)}\n\nPage contract: the site has exactly these ${brief.pages.length} ${brief.pages.length === 1 ? 'page' : 'pages'}, in this order: ${brief.pages.map((p) => p.name).join(', ')}. Give each its own header link and section (or its own tab and screen in a phone app), and add no other page or section (the footer and the hero are fine). If the request below asks for a page to be added or removed, change the list accordingly.\n\n`
     : '';
+  const known = files.length ? qualityIssues(files) : [];
+  const problems = known.length
+    ? `Problems found in the current files (fix them as part of this change, even if the request is about something else):\n${known.map((i) => `- ${i}`).join('\n')}\n\n`
+    : '';
   const current = files.length
     ? `Current files:\n\n${files.map((f) => `<<<FILE ${f.path}>>>\n${f.content}\n<<<END>>>`).join('\n')}\n\n`
     : 'There are no files yet.\n\n';
-  return `${plan}${knowhow}${fresh}${current}Request: ${request}`;
+  return `${plan}${knowhow}${fresh}${problems}${current}Request: ${request}`;
 }
 
 /** The page title of index.html (what the person would call the site), or null. */
@@ -421,6 +425,34 @@ export function qualityIssues(files: AppFile[], now = new Date()): string[] {
         `These are marked hidden but show anyway, because their CSS sets display: ${[...shown].map((c) => `.${c}`).join(', ')}. Add [hidden] { display: none !important; } near the top of the CSS so they stay hidden until opened.`,
       );
   }
+
+  // The page loads a local file that was never written (an app.js cut off by length): broken page.
+  const have = new Set(files.map((f) => f.path.replace(/^\.\//, '')));
+  const loads = [
+    ...html.matchAll(/<script\b[^>]*\bsrc=["']([^"']+)["']/gi),
+    ...html.matchAll(/<link\b[^>]*rel=["']stylesheet["'][^>]*href=["']([^"']+)["']/gi),
+    ...html.matchAll(/<link\b[^>]*href=["']([^"']+\.css)["'][^>]*>/gi),
+  ]
+    .map((m) => m[1]!.split(/[?#]/)[0]!.replace(/^\.\//, ''))
+    .filter((f) => f && !/^(?:[a-z]+:|\/\/|data:)/i.test(f));
+  const missing = [...new Set(loads.filter((f) => !have.has(f)))];
+  if (missing.length)
+    out.push(
+      `The page loads ${missing.join(', ')}, but ${missing.length > 1 ? 'those files do' : 'that file does'} not exist, so parts of the site are missing or broken. Write ${missing.join(' and ')} in full.`,
+    );
+
+  // Scroll-reveal that hides content until the script runs: if the script is missing or fails the
+  // page is blank (seen with a real build whose app.js was cut off).
+  const hiding = [...css.matchAll(/(^|})\s*([^{}@]+)\{([^}]*)\}/g)].filter(
+    ([, , sel, body]) =>
+      /reveal|fade|animate-in|data-anim/i.test(sel!) &&
+      /opacity\s*:\s*0(?:[;\s]|$)/.test(body!) &&
+      !/(?:^|[\s,])(?:html)?\.(?:js|has-js|js-on|motion-ok)\b|\[data-js\]/i.test(sel!),
+  );
+  if (hiding.length)
+    out.push(
+      `Content starts invisible (${hiding[0]![2]!.trim().slice(0, 40)} { opacity: 0 }) and only appears once app.js runs, so the page is blank whenever the script is missing or slow. Put <script>document.documentElement.classList.add('js')</script> in the head and hide reveal elements only under .js (for example .js [data-reveal] { opacity: 0 }).`,
+    );
 
   const year = /(?:©|&copy;)\s*(\d{4})/i.exec(html)?.[1];
   if (year && Number(year) < now.getFullYear())

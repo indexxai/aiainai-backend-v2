@@ -2,7 +2,7 @@ import { zodSchema } from 'ai';
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fromPlanOutput, planOutputSchema } from './apps.brief.js';
-import { looksPartial, qualityIssues } from './apps.logic.js';
+import { buildPrompt, looksPartial, qualityIssues } from './apps.logic.js';
 
 /** Every property of every object must be required: OpenAI's strict structured output refuses the schema otherwise. */
 function notRequired(node: unknown, path = ''): string[] {
@@ -123,6 +123,41 @@ describe('quality check', () => {
     const good = { ...bad, content: `[hidden] { display: none !important; }\n${bad.content}` };
     expect(qualityIssues([html, good]).join('\n')).not.toContain('marked hidden');
   });
+  it('catches a page that loads a file that does not exist, and content hidden until the script runs (real Sonnet build)', () => {
+    const html = {
+      path: 'index.html',
+      content:
+        '<link rel="stylesheet" href="styles.css"><section id="about" data-reveal><h2>About</h2><p>Dr Sarah has helped people feel calmer for fifteen years, in person and online.</p></section><script src="app.js"></script>',
+    };
+    const css = {
+      path: 'styles.css',
+      content: '[data-reveal] { opacity: 0; transform: translateY(12px) }\n.in { opacity: 1 }',
+    };
+    const issues = qualityIssues([html, css]).join('\n');
+    expect(issues).toContain('The page loads app.js, but that file does not exist');
+    expect(issues).toContain('Content starts invisible');
+    const fixed = [
+      {
+        ...html,
+        content: html.content.replace(
+          '<link',
+          "<script>document.documentElement.classList.add('js')</script><link",
+        ),
+      },
+      { ...css, content: css.content.replace('[data-reveal]', '.js [data-reveal]') },
+      { path: 'app.js', content: 'document.querySelectorAll("[data-reveal]")' },
+    ];
+    expect(qualityIssues(fixed).join('\n')).not.toMatch(/does not exist|starts invisible/);
+  });
+
+  it('tells the builder about problems already in the site when a change is asked', () => {
+    const files = [{ path: 'index.html', content: '<h1>Calm minds</h1><script src="app.js"></script>' }];
+    expect(buildPrompt(files, 'the page is empty')).toContain(
+      'The page loads app.js, but that file does not exist',
+    );
+    expect(buildPrompt([], 'build it')).not.toContain('Problems found');
+  });
+
   it('leaves working buttons, forms and real links alone', () => {
     const files = [
       {

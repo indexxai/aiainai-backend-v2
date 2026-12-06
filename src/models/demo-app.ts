@@ -1218,7 +1218,7 @@ input,textarea{font:inherit;color:var(--text);padding:14px 16px;border-radius:14
 .details{list-style:none;margin:0;padding:0;display:grid;gap:16px}.details li{padding:16px 18px;border-radius:14px;border:1px solid var(--line);background:var(--surface)}.details b{display:block;color:var(--muted);font-size:.8rem;text-transform:uppercase;letter-spacing:.08em;margin-bottom:2px}
 .ok{display:none;padding:18px 20px;border-radius:16px;background:color-mix(in srgb,var(--accent) 20%,var(--surface));border:1px solid var(--line)}
 footer{padding:36px 0;color:var(--muted);font-size:.92rem;border-top:1px solid var(--line)}.foot{display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px}
-.reveal{opacity:0;transform:translateY(18px);transition:opacity .6s ease var(--d,0ms),transform .6s ease var(--d,0ms)}.reveal.in{opacity:1;transform:none}
+.js .reveal{opacity:0;transform:translateY(18px);transition:opacity .6s ease var(--d,0ms),transform .6s ease var(--d,0ms)}.reveal.in{opacity:1;transform:none}
 @media(max-width:860px){.hero .wrap,.about,.contact{grid-template-columns:1fr}.visual{justify-self:center;max-width:360px}.mosaic{grid-template-columns:1fr 1fr}.tile.k4{grid-column:auto}nav{display:none;position:absolute;top:68px;left:0;right:0;flex-direction:column;gap:0;background:var(--bg);border-bottom:1px solid var(--line);padding:8px 20px;margin:0}nav.open{display:flex}nav a{padding:14px 0}.menu{display:grid;place-items:center}header .btn.primary{display:none}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.reveal{opacity:1;transform:none}html{scroll-behavior:auto}}
 `;
@@ -1234,7 +1234,7 @@ const cartn=document.getElementById('cartn');
 document.querySelectorAll('.add').forEach(b=>b.addEventListener('click',()=>{if(cartn)cartn.textContent=String(+cartn.textContent+1);b.textContent='Added ✓'}));
 `;
   const html = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="${esc(p.summary)}"><meta name="theme-color" content="${t.bg}"><title>${esc(p.name)}</title><link rel="stylesheet" href="styles.css"></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="${esc(p.summary)}"><meta name="theme-color" content="${t.bg}"><title>${esc(p.name)}</title><script>document.documentElement.classList.add('js')</script><link rel="stylesheet" href="styles.css"></head>
 <body data-kind="${arch}" data-fonts="${fonts}" data-layout="${layout}" data-seed="${esc(p.seed ?? String(seed))}"${p.h1size ? ` data-h1="${p.h1size}"` : ''}>
 <header><div class="wrap bar"><a class="logo" href="#top"><span class="mark"></span>${esc(p.name)}</a><nav aria-label="Main">${nav}</nav><a class="btn primary" href="${target}">${esc(cta)}</a><button class="menu" aria-label="Menu" aria-expanded="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button></div></header>
 <main id="top">
