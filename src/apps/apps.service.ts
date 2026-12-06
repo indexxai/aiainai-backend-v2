@@ -511,8 +511,9 @@ export class AppsService {
         ref: { kind: 'app', id: id.toHexString() },
         requestId,
         abortSignal: signal,
-        // Claude Sonnet writes a full multi-file site in about 15k tokens; leave room for richer ones.
-        maxOutputTokens: 32_000,
+        // A new site is asked to stay near 60k characters (~16k tokens). The provider reserves credit for
+        // the whole allowance up front, so it is not larger than needed; a cut-off file gets one more go.
+        maxOutputTokens: 24_000,
       })) {
         if (e.type === 'start') {
           model = e.model.key;

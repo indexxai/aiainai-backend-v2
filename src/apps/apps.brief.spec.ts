@@ -29,6 +29,33 @@ describe('the plan schema sent to the model', () => {
     expect(notRequired(zodSchema(planOutputSchema).jsonSchema)).toEqual([]);
   });
 
+  it('shortens a line that is a little too long instead of losing the whole plan (seen with Claude Sonnet)', () => {
+    const long = 'Welcome message with a warm photo-style illustration and a clear Book a session button';
+    expect(long.length).toBeGreaterThan(80);
+    const parsed = planOutputSchema.parse({
+      name: 'Dr. Sarah Psychology',
+      summary: 's',
+      audience: 'a',
+      goal: 'g',
+      pages: [{ name: 'Home', what: 'w' }],
+      features: ['f'],
+      sections: [{ page: 'Home', blocks: [long] }],
+      look: {
+        mood: 'm',
+        colors: [
+          { name: 'A', hex: '#ffffff' },
+          { name: 'B', hex: '#000000' },
+        ],
+        style: 's',
+      },
+      content: [],
+      assumptions: [],
+      questions: [],
+    });
+    expect(parsed.sections![0]!.blocks[0]!.length).toBe(80);
+    expect(parsed.sections![0]!.blocks[0]!.endsWith('…')).toBe(true);
+  });
+
   it('turns "not decided" (null) into a saved plan without those fields', () => {
     const b = fromPlanOutput({
       name: 'Crumb',
