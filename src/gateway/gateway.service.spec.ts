@@ -152,6 +152,25 @@ describe('GatewayService', () => {
     expect(credits.calls.at(-1)).toEqual({ op: 'release' });
   });
 
+  it('a model that goes quiet mid-answer fails after the idle limit instead of hanging', async () => {
+    const lm = new MockLanguageModelV4({
+      doStream: async () => ({
+        stream: new ReadableStream<LanguageModelV4StreamPart>({
+          start(c) {
+            c.enqueue({ type: 'text-start', id: '1' });
+            c.enqueue({ type: 'text-delta', id: '1', delta: 'Half an ans' });
+            // …and then nothing, ever
+          },
+        }),
+      }),
+    });
+    const { gw, credits, usage } = setup({ lm: () => lm });
+    gw.idleMs = 50;
+    await expect(collect(gw.stream(req()))).rejects.toMatchObject({ code: 'service_unavailable' });
+    expect(credits.calls.at(-1)).toEqual({ op: 'release' });
+    expect(usage[0]).toMatchObject({ outcome: 'failed', credits: 0 });
+  });
+
   it('a model that finishes without writing anything is a failure, not an empty answer', async () => {
     // Seen with Claude Sonnet through OpenRouter: the whole allowance went on hidden reasoning.
     const parts: LanguageModelV4StreamPart[] = [

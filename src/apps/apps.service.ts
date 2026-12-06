@@ -496,6 +496,9 @@ export class AppsService {
     const pass = async function* (this: AppsService, request: string): AsyncGenerator<SseEvent> {
       const parser = new BuildParser();
       finished = false;
+      const started = Date.now();
+      let model = '';
+      let end: { outputTokens: number; finishReason?: string } = { outputTokens: 0 };
       for await (const e of this.gateway.stream({
         workspaceId: actor.workspaceId,
         userId: actor.userId,
@@ -512,6 +515,7 @@ export class AppsService {
         maxOutputTokens: 32_000,
       })) {
         if (e.type === 'start') {
+          model = e.model.key;
           yield {
             event: 'model',
             data: { model: e.model.key, modelName: e.model.name, auto: e.auto, credits: e.credits },
@@ -521,11 +525,22 @@ export class AppsService {
         } else {
           charged += e.credits;
           finished = e.outcome === 'ok';
+          end = { outputTokens: e.usage.outputTokens, finishReason: e.finishReason };
         }
       }
       // A file still open when the answer ended was cut off (out of room): it is not saved.
       cut = parser.open;
       yield* apply(parser.finish());
+      const line = {
+        app: id.toHexString(),
+        model,
+        seconds: Math.round((Date.now() - started) / 1000),
+        ...end,
+        cut,
+        requestId,
+      };
+      if (cut) this.logger.warn(line, 'Build answer was cut off mid-file');
+      else this.logger.log(line, 'Build pass finished');
     }.bind(this);
 
     try {
