@@ -51,6 +51,7 @@ export const DESIGN_BRAIN = `You design like a senior product designer who also 
 - Every button, link, tab, menu and form does something real. No dead links: use # only for the top of the page and anchors that exist.
 - Keyboard works: visible focus, labels on inputs, alt text or aria-label on icons, buttons are <button>.
 - The first screen already looks impressive without scrolling.
+- The page is never blank without JavaScript: scroll-reveal effects hide content only under a class the script sets first. Put <script>document.documentElement.classList.add('js')</script> in the head and write .js [data-reveal] { opacity: 0 }, never a bare [data-reveal] { opacity: 0 }.
 - Things that start hidden (screens, sheets, menus, dialogs) really are hidden on load: put [hidden] { display: none !important; } near the top of the CSS, because a class rule like .sheet { display: flex } otherwise shows a hidden element.
 - CSS lives in styles.css, behaviour in app.js (keep JavaScript small and readable), markup in index.html.
 `;
