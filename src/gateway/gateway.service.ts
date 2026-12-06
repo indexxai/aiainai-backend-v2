@@ -53,6 +53,8 @@ export type GatewayEvent =
       /** Credits charged for this message (0 when stopped before any answer). */
       credits: number;
       usage: { inputTokens: number; outputTokens: number };
+      /** Why the model stopped writing: "stop" (done), "length" (out of room), … */
+      finishReason?: string;
     };
 
 /**
@@ -69,6 +71,9 @@ export type GatewayEvent =
 @Injectable()
 export class GatewayService {
   private readonly logger = new Logger(GatewayService.name);
+
+  /** How long a model may go quiet mid-answer before the call counts as failed. */
+  idleMs = Number(process.env.MODEL_IDLE_MS) || 120_000;
 
   constructor(
     private readonly models: ModelsService,
@@ -138,6 +143,9 @@ export class GatewayService {
       let tokens = { inputTokens: 0, outputTokens: 0 };
       let charged = 0;
       let failure: unknown;
+      let finishReason = '';
+      let stalled = false;
+      let idle: ReturnType<typeof setTimeout> | undefined;
 
       try {
         yield {
@@ -159,8 +167,23 @@ export class GatewayService {
 
         let aborted = false;
         const seen: Record<string, number> = {};
-        let finishReason = '';
-        for await (const part of result.fullStream) {
+        // A provider that goes quiet mid-answer (a dropped connection that never closes) must not
+        // leave the person watching a spinner forever.
+        const parts = result.fullStream[Symbol.asyncIterator]();
+        type Step = Awaited<ReturnType<typeof parts.next>>;
+        const next = () =>
+          new Promise<Step>((resolve, reject) => {
+            clearTimeout(idle);
+            idle = setTimeout(() => {
+              stalled = true;
+              upstream.abort(new Error('The model went quiet'));
+              void parts.return?.();
+              reject(new Error('The model went quiet'));
+            }, this.idleMs);
+            parts.next().then(resolve, reject);
+          });
+        for (let step = await next(); !step.done; step = await next()) {
+          const part = step.value;
           seen[part.type] = (seen[part.type] ?? 0) + 1;
           if (part.type === 'finish') finishReason = String(part.finishReason);
           if (part.type === 'text-delta' && part.text) {
@@ -190,9 +213,13 @@ export class GatewayService {
             `The model finished without writing anything (${finishReason || 'no reason given'})`,
           );
         }
+        clearTimeout(idle);
         state = finished && !aborted ? 'ok' : 'stopped';
       } catch (err) {
-        if (upstream.signal.aborted) {
+        if (stalled) {
+          state = 'failed';
+          failure = new Error(`The model sent nothing for ${Math.round(this.idleMs / 1000)}s`);
+        } else if (upstream.signal.aborted) {
           state = 'stopped';
         } else {
           state = 'failed';
@@ -200,6 +227,7 @@ export class GatewayService {
         }
       } finally {
         // Runs on success, on failure, and when the caller stops reading (Stop, closed tab).
+        clearTimeout(idle);
         req.abortSignal?.removeEventListener('abort', onAbort);
         if (state === 'running') {
           state = 'stopped';
@@ -233,7 +261,7 @@ export class GatewayService {
         this.logger.warn({ err: failure, model: model.key, requestId: req.requestId }, 'Model call failed');
         throw toGatewayError(failure);
       }
-      yield { type: 'finish', outcome: state, credits: charged, usage: tokens };
+      yield { type: 'finish', outcome: state, credits: charged, usage: tokens, finishReason };
       return;
     }
   }
