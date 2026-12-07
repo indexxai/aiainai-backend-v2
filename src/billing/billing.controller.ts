@@ -130,6 +130,9 @@ export class BillingController {
     const sample = this.sample();
     const s = sample.sessions.get(parseInput(sessionId, id));
     if (!s) throw new AppError('not_found', 'No such checkout.', HttpStatus.NOT_FOUND);
+    // helmet's no-referrer makes browsers send "Origin: null" on the page's form posts, which the
+    // cross-site guard refuses; same-origin keeps the real origin.
+    res.setHeader('Referrer-Policy', 'same-origin');
     res.type('html').send(samplePageHtml(s));
   }
 
@@ -140,6 +143,7 @@ export class BillingController {
     const sample = this.sample();
     const sid = parseInput(sessionId, id);
     const to = sample.act(sid, parseInput(sampleAction, action));
+    res.setHeader('Referrer-Policy', 'same-origin');
     res.redirect(303, to ?? `/api/billing/sample-checkout/${sid}`);
   }
 
