@@ -1511,5 +1511,12 @@ export function sampleBuild(system: string, user: string): string | null {
   const lead = isMobile
     ? `Building ${parsed.name} as a phone app with a bottom menu and tappable screens.`
     : `Building ${parsed.name} as a one-page website with a hero, cards, steps and a contact form.`;
-  return `${lead}\n${isMobile ? mobile(parsed) : website(parsed)}\n`;
+  const out = `${lead}\n${isMobile ? mobile(parsed) : website(parsed)}\n`;
+  // For trying the "ran out of room" path locally: "[sample: cut]" in the request stops the
+  // answer part-way through app.js, as a real model can.
+  if (/\[sample: cut\]/i.test(user)) {
+    const at = out.indexOf('<<<FILE app.js>>>');
+    if (at > 0) return out.slice(0, at + 200);
+  }
+  return out;
 }
