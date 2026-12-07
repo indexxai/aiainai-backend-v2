@@ -121,7 +121,7 @@ export class PaymentsService implements OnApplicationBootstrap {
     user: { id: string; email?: string },
     req: CheckoutRequest,
     appUrl: string,
-    opts: { fresh?: boolean } = {},
+    opts: { fresh?: boolean; returnTo?: string } = {},
   ): Promise<{ url: string; reused: boolean }> {
     if (this.checkout.mode === 'off')
       throw new AppError(
@@ -173,8 +173,9 @@ export class PaymentsService implements OnApplicationBootstrap {
         email: user.email,
         customerId: ws.stripeCustomerId,
         metadata,
-        successUrl: `${appUrl}/settings/billing/paid?checkout={CHECKOUT_SESSION_ID}`,
-        cancelUrl: `${appUrl}${item.back}?checkout=cancelled`,
+        // From a project (Websites & apps): come back to it afterwards.
+        successUrl: `${appUrl}/settings/billing/paid?checkout={CHECKOUT_SESSION_ID}${opts.returnTo ? `&return=${encodeURIComponent(opts.returnTo)}` : ''}`,
+        cancelUrl: `${appUrl}${opts.returnTo ?? item.back}?checkout=cancelled`,
       });
     } catch (err) {
       this.logger.error({ err, workspaceId: metadata.workspaceId }, 'Starting checkout failed');

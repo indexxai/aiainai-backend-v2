@@ -85,6 +85,12 @@ export class CheckoutRequestDto {
     description: 'Close a checkout for the same thing that is still open, and start a new one',
   })
   fresh?: boolean;
+  @ApiProperty({
+    required: false,
+    example: '/apps/6750c0ffee0000000000abcd',
+    description: 'A project to come back to after paying',
+  })
+  returnTo?: string;
 }
 
 export class CheckoutStartDto {
