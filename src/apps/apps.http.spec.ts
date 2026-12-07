@@ -4,6 +4,9 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { GatewayService, type GatewayEvent, type GatewayRequest } from '../gateway/gateway.service.js';
 import { createMemoryApp } from '../testing/memory-app.js';
+import { AppError } from '../common/api-error.js';
+
+const NO_CREDITS = '__no_credits__';
 
 /** Apps over HTTP: build file by file, history, hand edits, zip, and who can see what. */
 describe('apps over HTTP', () => {
@@ -64,12 +67,12 @@ describe('apps over HTTP', () => {
   const send = (cookie: string, method: 'post' | 'put' | 'delete', path: string, body?: object) =>
     api()[method](`/api${path}`).set(origin).set('cookie', cookie).send(body);
   const get = (cookie: string, path: string) => api().get(`/api${path}`).set('cookie', cookie);
-  const build = (cookie: string, id: string, request: string) =>
+  const build = (cookie: string, id: string, request: string | { resume: true }) =>
     api()
       .post(`/api/apps/${id}/build`)
       .set(origin)
       .set('cookie', cookie)
-      .send({ request })
+      .send(typeof request === 'string' ? { request } : request)
       .buffer(true)
       .parse((res, cb) => {
         let d = '';
@@ -85,6 +88,12 @@ describe('apps over HTTP', () => {
       seen.push(req);
       yield { type: 'start', model: { key: 'm', name: 'M', provider: 'p' }, auto: true, credits: 1 };
       const say = queue.length ? queue.shift()! : answer;
+      // Not enough credits for this pass: the hold is refused before anything is written.
+      if (say === NO_CREDITS)
+        throw new AppError('insufficient_credits', 'You don’t have enough credits for this.', 402, {
+          needed: 30,
+          available: 5,
+        });
       for (let i = 0; i < say.length; i += 9) yield { type: 'text', delta: say.slice(i, i + 9) };
       yield { type: 'finish', outcome: 'ok', credits: 1, usage: { inputTokens: 1, outputTokens: 1 } };
     };
@@ -443,5 +452,84 @@ describe('apps over HTTP', () => {
     answer = 'z\n<<<FILE app.js>>>\nlet a=1\n<<<END>>>\n';
     await build(a, id, 'add js').expect(200);
     expect((await get(a, `/apps/${id}`).expect(200)).body.name).toBe('Kash Tech');
+  });
+
+  it('pauses a first build that runs out of credits, then finishes it after paying', async () => {
+    const id = (await send(a, 'post', '/apps', { name: 'Broke' }).expect(200)).body.id as string;
+    queue.push(NO_CREDITS);
+    const text = (await build(a, id, 'a bakery site').expect(200)).body as string;
+    expect(text).toContain('event: error');
+    expect(text).toContain('"code":"insufficient_credits"');
+    expect(text).toContain('"credits":{"needed":30,"available":5}');
+    const one = await get(a, `/apps/${id}`).expect(200);
+    expect(one.body).toMatchObject({ status: 'paused', pending: { what: ['Build the whole website'] } });
+    expect(one.body.files).toEqual([]);
+    // The page asks what it costs before showing the "not enough" card.
+    const est = await get(a, `/apps/${id}/estimate`).expect(200);
+    expect(est.body.build).toBeGreaterThan(0);
+    expect(est.body.finish).toBe(est.body.build);
+    expect(typeof est.body.balance).toBe('number');
+
+    answer =
+      'Done.\n<<<FILE index.html>>>\n<h1>Sunrise Bakery</h1><p>Fresh bread every morning in Lahore.</p>\n<<<END>>>\n';
+    const n = seen.length;
+    await build(a, id, { resume: true }).expect(200);
+    expect(String(seen[n]!.messages[0]!.content)).toContain('a bakery site');
+    const two = await get(a, `/apps/${id}`).expect(200);
+    expect(two.body).toMatchObject({ status: 'ready', pending: null, error: null });
+    expect(two.body.steps.at(-1).request).toBe('Finish building');
+    // Nothing left to finish now.
+    await send(a, 'post', `/apps/${id}/build`, { resume: true }).expect(409);
+  });
+
+  it('keeps what was written when credits run out halfway, and carries on from that step', async () => {
+    const id = (await send(a, 'post', '/apps', { name: 'Half' }).expect(200)).body.id as string;
+    queue.push(
+      `Building.\n<<<FILE README.md>>>\n# Half\n<<<END>>>\n<<<FILE index.html>>>\n<h1>Fre`,
+      NO_CREDITS,
+    );
+    await build(a, id, 'build it').expect(200);
+    const one = await get(a, `/apps/${id}`).expect(200);
+    expect(one.body.status).toBe('paused');
+    expect(one.body.pending.what).toEqual(['Write index.html', 'Check every page']);
+    expect(one.body.files.map((f: { path: string }) => f.path)).toEqual(['README.md']);
+    expect(one.body.error).toContain('ran out of credits');
+
+    queue.push(
+      `Again.\n<<<FILE index.html>>>\n<h1>Fresh bread daily</h1><p>Sourdough and cakes baked every morning.</p>\n<<<END>>>`,
+    );
+    const n = seen.length;
+    await build(a, id, { resume: true }).expect(200);
+    expect(String(seen[n]!.messages[0]!.content)).toContain('cut off while writing index.html');
+    const two = await get(a, `/apps/${id}`).expect(200);
+    expect(two.body.status).toBe('ready');
+    expect(two.body.files.map((f: { path: string }) => f.path).sort()).toEqual(['README.md', 'index.html']);
+  });
+
+  it('leaves a finished site as it was when a change needs more credits than are left', async () => {
+    const id = (await send(a, 'post', '/apps', { name: 'Change' }).expect(200)).body.id as string;
+    answer =
+      'Done.\n<<<FILE index.html>>>\n<h1>Sunrise Bakery</h1><p>Fresh bread every morning in Lahore.</p>\n<<<END>>>\n';
+    await build(a, id, 'a bakery site').expect(200);
+    queue.push(NO_CREDITS);
+    const text = (await build(a, id, 'add a gallery page').expect(200)).body as string;
+    expect(text).toContain('This change needs about 30 credits and you have 5.');
+    const one = await get(a, `/apps/${id}`).expect(200);
+    expect(one.body).toMatchObject({ status: 'ready', error: null, pending: null });
+    expect(one.body.steps).toHaveLength(1);
+  });
+
+  it('charges builds by size: the hold follows what the pass should write', async () => {
+    const id = (await send(a, 'post', '/apps', { name: 'Meter' }).expect(200)).body.id as string;
+    answer =
+      'Done.\n<<<FILE index.html>>>\n<h1>Sunrise Bakery</h1><p>Fresh bread every morning in Lahore.</p>\n<<<END>>>\n';
+    await build(a, id, 'a bakery site').expect(200);
+    const req = seen.at(-1)!;
+    const sonnet = { credits: 2 } as never;
+    expect(req.meter).toBeDefined();
+    // A new one-page site: about 8,500 tokens expected → a hold in the teens, never the old flat 2.
+    expect(req.meter!.hold(sonnet)).toBeGreaterThanOrEqual(12);
+    expect(req.meter!.charge(sonnet, { inputTokens: 10_000, outputTokens: 16_000 })).toBe(27);
+    expect(req.meter!.charge(sonnet, { inputTokens: 10, outputTokens: 10 })).toBe(2);
   });
 });

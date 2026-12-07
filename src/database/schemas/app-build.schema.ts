@@ -3,8 +3,17 @@ import { Types, type HydratedDocument } from 'mongoose';
 import type { Brief } from '../../apps/apps.brief.js';
 import { baseSchemaOptions } from '../schema-options.js';
 
-/** idle: nothing running · building: Jack is writing files · ready · stopped part-way · failed */
-export const APP_STATUS = ['idle', 'building', 'ready', 'stopped', 'failed'] as const;
+/**
+ * idle: nothing running · building: Jack is writing files · ready · stopped part-way · failed ·
+ * paused: ran out of credits; carries on from `pending` after adding credits
+ */
+export const APP_STATUS = ['idle', 'building', 'ready', 'stopped', 'failed', 'paused'] as const;
+
+/** A build that ran out of credits: the step to run again, and what's left, in plain words. */
+export interface AppBuildPending {
+  request: string;
+  what: string[];
+}
 
 /** website: a site or web app · mobile: a phone-app prototype (phone-sized, touch-first) */
 export const APP_KINDS = ['website', 'mobile'] as const;
@@ -49,6 +58,7 @@ export class AppBuild {
   @Prop({ type: String, enum: APP_STATUS, default: 'idle' }) status!: (typeof APP_STATUS)[number];
   @Prop({ type: String, default: null }) error?: string | null;
   @Prop({ type: Number, default: 0 }) credits!: number;
+  @Prop({ type: Object, default: null }) pending?: AppBuildPending | null;
   /** Address: `/<publishedOwner>/<publishedSlug>`. Kept for the app's life so the link never changes. */
   @Prop({ type: String }) publishedOwner?: string;
   @Prop({ type: String }) publishedSlug?: string;

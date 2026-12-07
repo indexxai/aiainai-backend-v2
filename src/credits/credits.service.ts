@@ -105,9 +105,11 @@ export class CreditsService {
         };
       }
       const holdId = new Types.ObjectId().toHexString();
+      let available = 0;
       // Two attempts: the second covers a balance changed by a concurrent request between read and write.
       for (let attempt = 0; attempt < 2; attempt++) {
         const acc = await this.accounts.findOne({ workspaceId: ws }, null, { session }).lean();
+        available = (acc?.plan ?? 0) + (acc?.topup ?? 0);
         const allocation = allocate(input.amount, { plan: acc?.plan ?? 0, topup: acc?.topup ?? 0 });
         if (!allocation) break;
         const plan = allocation.find((a) => a.bucket === 'plan')?.amount ?? 0;
@@ -138,9 +140,7 @@ export class CreditsService {
         'insufficient_credits',
         'You don’t have enough credits for this.',
         HttpStatus.PAYMENT_REQUIRED,
-        {
-          needed: input.amount,
-        },
+        { needed: input.amount, available },
       );
     });
   }

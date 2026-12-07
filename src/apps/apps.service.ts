@@ -7,6 +7,8 @@ import { liveRuns, runKey } from '../common/live-runs.js';
 import { scoped } from '../database/scoped.js';
 import { AppBuild, type AppKind } from '../database/schemas/app-build.schema.js';
 import type { Plan } from '../database/schemas/workspace.schema.js';
+import type { AppEstimateDto } from './apps.dto.js';
+import { estimates, expectedBuildOut, expectedChangeOut, passCredits, tokensOf } from './apps.pricing.js';
 import { BUILDER } from '../models/models.logic.js';
 import { GatewayService } from '../gateway/gateway.service.js';
 import type { SseEvent } from '../chats/sse.js';
@@ -102,7 +104,25 @@ export class AppsService {
       })),
       error: a.error ?? null,
       brief: a.brief ?? null,
+      pending: a.status === 'paused' && a.pending ? { what: a.pending.what } : null,
     };
+  }
+
+  /** About what building, changing or finishing costs now, and what the account has. */
+  async estimate(actor: AppActor, id: string, balance: number): Promise<AppEstimateDto> {
+    const a = await this.find(actor, id);
+    const model = (await this.gateway.modelFor(BUILDER, actor.plan)) ?? { credits: 2 };
+    const e = estimates(model, { kind: a.kind ?? 'website', brief: a.brief, files: a.files });
+    const finish =
+      a.status === 'paused' && a.pending
+        ? a.files.length
+          ? passCredits(model, {
+              outputTokens: (a.pending.what[0] ?? '').startsWith('Write ') ? 10_000 : expectedChangeOut(a.files),
+              inputTokens: 6_000 + tokensOf(a.files.reduce((s, f) => s + f.content.length, 0)),
+            })
+          : e.build
+        : null;
+    return { balance, build: e.build, change: e.change, finish };
   }
 
   private async find(actor: AppActor, id: string): Promise<Lean> {
@@ -414,9 +434,11 @@ export class AppsService {
   }
 
   /** Claims the app for a build (one at a time). */
-  async prepareBuild(actor: AppActor, id: string): Promise<Lean> {
+  async prepareBuild(actor: AppActor, id: string, opts: { resume?: boolean } = {}): Promise<Lean> {
     const a = await this.find(actor, id);
     this.assertNotBuilding(a);
+    if (opts.resume && (a.status !== 'paused' || !a.pending))
+      throw new AppError('conflict', 'There is nothing left to finish here.', HttpStatus.CONFLICT);
     const claimed = await this.apps
       .findOneAndUpdate(
         { _id: a._id, updatedAt: a.updatedAt },
@@ -440,11 +462,23 @@ export class AppsService {
   async *build(
     actor: AppActor,
     app: Lean,
-    input: { request: string; model?: string },
+    input: { request?: string; model?: string; resume?: boolean },
     signal: AbortSignal,
     requestId?: string,
   ): AsyncGenerator<SseEvent> {
     const id = app._id;
+    // Carrying on after running out of credits: the step that was left, as it was.
+    const resuming = !!input.resume && !!app.pending;
+    const request = resuming ? app.pending!.request : (input.request ?? '').trim();
+    const fresh = app.files.length === 0;
+    /** The step about to run: what to ask again, and what's left, if credits run out before it. */
+    let stage: { request: string; what: string[] } = resuming
+      ? { request: app.pending!.request, what: app.pending!.what }
+      : {
+          request,
+          what: fresh ? [app.kind === 'mobile' ? 'Build the whole app' : 'Build the whole website'] : [],
+        };
+    let short: { needed: number; available: number } | null = null;
     const files: AppFile[] = app.files.map((f) => ({ ...f }));
     const changed: string[] = [];
     const removed: string[] = [];
@@ -493,8 +527,14 @@ export class AppsService {
     const seed = randomBytes(3).toString('hex');
     let cut: string | null = null;
     // One model pass: the request goes to the builder and its files are saved as they complete.
-    const pass = async function* (this: AppsService, request: string): AsyncGenerator<SseEvent> {
+    const pass = async function* (
+      this: AppsService,
+      request: string,
+      expectedOut: number,
+    ): AsyncGenerator<SseEvent> {
       const parser = new BuildParser();
+      const prompt = buildPrompt(files, request, app.brief, seed);
+      const read = tokensOf(prompt.length + (systemFor(app.kind)?.length ?? 0));
       finished = false;
       const started = Date.now();
       let model = '';
@@ -506,7 +546,7 @@ export class AppsService {
         tool: 'apps',
         model: input.model ?? BUILDER,
         system: systemFor(app.kind),
-        messages: [{ role: 'user', content: buildPrompt(files, request, app.brief, seed) }],
+        messages: [{ role: 'user', content: prompt }],
         key: `app:${id.toHexString()}:${new Types.ObjectId().toHexString()}`,
         ref: { kind: 'app', id: id.toHexString() },
         requestId,
@@ -514,6 +554,11 @@ export class AppsService {
         // A new site is asked to stay near 60k characters (~16k tokens). The provider reserves credit for
         // the whole allowance up front, so it is not larger than needed; a cut-off file gets one more go.
         maxOutputTokens: 24_000,
+        // Charged by size: what this pass is expected to write is held, what it really used is charged.
+        meter: {
+          hold: (m) => passCredits(m, { outputTokens: expectedOut, inputTokens: read }),
+          charge: (m, used) => passCredits(m, used),
+        },
       })) {
         if (e.type === 'start') {
           model = e.model.key;
@@ -545,18 +590,19 @@ export class AppsService {
     }.bind(this);
 
     try {
-      yield* pass(input.request);
+      yield* pass(request, fresh ? expectedBuildOut(app.brief, app.kind) : expectedChangeOut(files));
       // Ran out of room mid-file: one more go for that file, written more compactly.
       if (cut) {
         const file = cut;
-        yield* pass(
-          `Your last answer was cut off while writing ${file}, so ${file} was not saved. Write ${file} again, complete from its first line to its last and more compactly (shorter copy, fewer repeated blocks, no comments), then any other files you had not written yet. Keep everything else exactly as it is.`,
-        );
+        stage = {
+          request: `Your last answer was cut off while writing ${file}, so ${file} was not saved. Write ${file} again, complete from its first line to its last and more compactly (shorter copy, fewer repeated blocks, no comments), then any other files you had not written yet. Keep everything else exactly as it is.`,
+          what: [`Write ${file}`, 'Check every page'],
+        };
+        yield* pass(stage.request, 10_000);
       }
       // The approved plan is the whole site. If the builder added pages nobody asked for (or left one
       // out), it gets one more go with the exact list, so the person never has to ask twice.
       // Only on the first build from the plan: a later chat change may add or remove pages on purpose.
-      const fresh = app.files.length === 0;
       const pages = app.kind === 'mobile' || !fresh ? [] : (app.brief?.pages.map((p) => p.name) ?? []);
       const gap = finished && pages.length ? planFidelity(files, pages) : null;
       const pageFix =
@@ -585,11 +631,23 @@ export class AppsService {
         ]
           .filter(Boolean)
           .join('\n\n');
-        yield* pass(fix);
+        stage = { request: fix, what: ['Check every page and fix what’s off'] };
+        yield* pass(fix, expectedChangeOut(files));
       }
     } catch (err) {
-      error =
-        err instanceof AppError
+      if (err instanceof AppError && err.code === 'insufficient_credits') {
+        const d = (err.details ?? {}) as { needed?: number; available?: number };
+        short = { needed: d.needed ?? 0, available: d.available ?? 0 };
+      }
+      error = short
+        ? {
+            code: 'insufficient_credits',
+            message:
+              changed.length || removed.length || resuming || fresh
+                ? 'You ran out of credits. Everything so far is saved: add credits and Jack carries on from here.'
+                : `This change needs about ${short.needed} credits and you have ${short.available}.`,
+          }
+        : err instanceof AppError
           ? { code: err.code, message: err.message }
           : {
               code: 'service_unavailable',
@@ -604,17 +662,26 @@ export class AppsService {
         code: 'incomplete',
         message: `Jack ran out of room while writing ${cut}, so it was not saved. Ask Jack to "finish ${cut}" to complete it.`,
       };
-    const status = error
-      ? changed.length || removed.length
-        ? 'stopped'
-        : 'failed'
-      : finished
-        ? 'ready'
-        : 'stopped';
+    // Out of credits: a build pauses (it carries on after paying); a change that never started
+    // leaves the site as it was.
+    const paused = !!short && (changed.length > 0 || removed.length > 0 || resuming || fresh);
+    const status = paused
+      ? 'paused'
+      : short
+        ? fresh
+          ? 'idle'
+          : 'ready'
+        : error
+          ? changed.length || removed.length
+            ? 'stopped'
+            : 'failed'
+          : finished
+            ? 'ready'
+            : 'stopped';
     const step =
       changed.length || removed.length
         ? {
-            request: input.request,
+            request: resuming ? 'Finish building' : request,
             note: notes.join('').trim().slice(0, 600),
             changed,
             removed,
@@ -650,7 +717,8 @@ export class AppsService {
         {
           $set: {
             status,
-            error: error?.message ?? null,
+            error: short && !paused ? null : (error?.message ?? null),
+            pending: paused ? stage : null,
             ...(renamed && { name: renamed.slice(0, 120) }),
             ...(renamed && app.brief && { 'brief.name': renamed.slice(0, 120) }),
             ...(planPages && { 'brief.pages': planPages }),
@@ -664,7 +732,7 @@ export class AppsService {
       .lean<Lean>();
     if (!saved) return;
     yield error
-      ? { event: 'error', data: { ...error, app: this.dto(saved) } }
+      ? { event: 'error', data: { ...error, ...(short ? { credits: short } : {}), app: this.dto(saved) } }
       : { event: 'done', data: { app: this.dto(saved) } };
   }
 }
