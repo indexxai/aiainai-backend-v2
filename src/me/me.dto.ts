@@ -11,7 +11,7 @@ export class MeUserDto {
 export class MeWorkspaceDto {
   @ApiProperty() id!: string;
   @ApiProperty() name!: string;
-  @ApiProperty({ enum: ['free', 'pro'] }) plan!: 'free' | 'pro';
+  @ApiProperty({ enum: ['free', 'pro', 'plus'] }) plan!: 'free' | 'pro' | 'plus';
   @ApiProperty({ description: 'When plan credits reset' }) periodEnd!: string;
 }
 

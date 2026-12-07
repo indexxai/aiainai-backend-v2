@@ -7,6 +7,7 @@ import { FakeCredits } from '../testing/fake-credits.js';
 import { modelsService, seedRows } from '../testing/fake-models.js';
 import { MemoryModel } from '../testing/memory-model.js';
 import { BillingService } from './billing.service.js';
+import { SampleCheckout } from './checkout.js';
 
 async function setup() {
   const usage = new MemoryModel('UsageEvent', UsageEventSchema);
@@ -17,6 +18,7 @@ async function setup() {
     modelsService(seedRows(), {}),
     usage as unknown as Model<UsageEvent>,
     ledger as unknown as Model<CreditEntry>,
+    new SampleCheckout(),
   );
   const ws = {
     _id: new Types.ObjectId(),

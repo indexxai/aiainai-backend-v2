@@ -3645,7 +3645,7 @@
             }
           }
         },
-        "summary": "Start a one-time payment (credit top-up or a month of a plan); returns the Stripe page",
+        "summary": "Start a one-time payment (credit top-up, or a plan bought for life); returns the Stripe page. A checkout for the same thing that is still open is returned instead (reused), unless fresh.",
         "tags": [
           "billing"
         ]
@@ -4942,7 +4942,8 @@
             "type": "string",
             "enum": [
               "free",
-              "pro"
+              "pro",
+              "plus"
             ]
           },
           "periodEnd": {
@@ -8214,7 +8215,8 @@
             "type": "string",
             "enum": [
               "free",
-              "pro"
+              "pro",
+              "plus"
             ]
           },
           "label": {
@@ -8222,7 +8224,8 @@
             "example": "Free"
           },
           "monthlyCredits": {
-            "type": "number"
+            "type": "number",
+            "description": "Credits every account gets each month (they expire at the month’s end)"
           },
           "periodStart": {
             "type": "string"
@@ -8234,7 +8237,12 @@
           "paidUntil": {
             "type": "string",
             "nullable": true,
-            "description": "Paid plans: paid up to this moment (one-time payments, no automatic renewal)"
+            "description": "Always null now: paid plans are bought once and kept for life"
+          },
+          "boughtAt": {
+            "type": "string",
+            "nullable": true,
+            "description": "When the paid plan was bought"
           }
         },
         "required": [
@@ -8243,7 +8251,8 @@
           "monthlyCredits",
           "periodStart",
           "periodEnd",
-          "paidUntil"
+          "paidUntil",
+          "boughtAt"
         ]
       },
       "CreditsInfoDto": {
@@ -8309,6 +8318,41 @@
           "credits"
         ]
       },
+      "PlanOfferDto": {
+        "type": "object",
+        "properties": {
+          "plan": {
+            "type": "string",
+            "enum": [
+              "pro",
+              "plus"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "example": "Jack Plus"
+          },
+          "cents": {
+            "type": "number",
+            "description": "What it costs this account now, in US cents (an upgrade pays the difference)"
+          },
+          "credits": {
+            "type": "number",
+            "description": "Credits it adds"
+          },
+          "upgrade": {
+            "type": "boolean",
+            "description": "From a lower paid plan"
+          }
+        },
+        "required": [
+          "plan",
+          "label",
+          "cents",
+          "credits",
+          "upgrade"
+        ]
+      },
       "BillingSummaryDto": {
         "type": "object",
         "properties": {
@@ -8331,6 +8375,22 @@
           "usedThisPeriod": {
             "type": "number",
             "description": "Credits used this period"
+          },
+          "offers": {
+            "description": "Plans this account can buy, cheapest first",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlanOfferDto"
+            }
+          },
+          "payments": {
+            "type": "string",
+            "enum": [
+              "live",
+              "sample",
+              "off"
+            ],
+            "description": "Stripe, the local stand-in, or off"
           }
         },
         "required": [
@@ -8338,7 +8398,9 @@
           "credits",
           "storage",
           "byTool",
-          "usedThisPeriod"
+          "usedThisPeriod",
+          "offers",
+          "payments"
         ]
       },
       "HistoryItemDto": {
@@ -8409,20 +8471,63 @@
             "type": "string",
             "example": "1,200 credits"
           },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "topup",
+              "plan"
+            ]
+          },
+          "product": {
+            "type": "string"
+          },
+          "credits": {
+            "type": "number"
+          },
           "amountCents": {
             "type": "number",
             "description": "US cents"
           },
           "currency": {
             "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "paid",
+              "refunded",
+              "partly_refunded",
+              "failed",
+              "disputed"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "nullable": true
+          },
+          "receiptUrl": {
+            "type": "string",
+            "nullable": true,
+            "description": "Stripe’s receipt page"
+          },
+          "refundedCents": {
+            "type": "number",
+            "description": "US cents refunded"
           }
         },
         "required": [
           "id",
           "at",
           "item",
+          "kind",
+          "product",
+          "credits",
           "amountCents",
-          "currency"
+          "currency",
+          "status",
+          "note",
+          "receiptUrl",
+          "refundedCents"
         ]
       },
       "PaymentsDto": {
@@ -8471,9 +8576,14 @@
           "plan": {
             "type": "string",
             "enum": [
-              "pro"
+              "pro",
+              "plus"
             ],
-            "description": "Plans: the plan to pay a month of"
+            "description": "Plans: the plan to buy (for life)"
+          },
+          "fresh": {
+            "type": "boolean",
+            "description": "Close a checkout for the same thing that is still open, and start a new one"
           }
         },
         "required": [
@@ -8486,10 +8596,15 @@
           "url": {
             "type": "string",
             "description": "Stripe Checkout page to send the person to"
+          },
+          "reused": {
+            "type": "boolean",
+            "description": "A checkout for the same thing was already open; this is that one"
           }
         },
         "required": [
-          "url"
+          "url",
+          "reused"
         ]
       },
       "CheckoutResultDto": {
@@ -8500,7 +8615,9 @@
             "enum": [
               "paid",
               "pending",
-              "unpaid"
+              "unpaid",
+              "refunded",
+              "failed"
             ]
           },
           "kind": {
@@ -8510,19 +8627,46 @@
               "plan"
             ]
           },
-          "credits": {
-            "type": "number"
+          "product": {
+            "type": "string",
+            "description": "Pack id or plan key"
           },
-          "paidUntil": {
+          "credits": {
+            "type": "number",
+            "description": "Credits this payment added"
+          },
+          "amountCents": {
+            "type": "number",
+            "description": "US cents"
+          },
+          "plan": {
+            "type": "string",
+            "enum": [
+              "free",
+              "pro",
+              "plus"
+            ],
+            "description": "The plan the account is on now"
+          },
+          "receiptUrl": {
             "type": "string",
             "nullable": true
+          },
+          "note": {
+            "type": "string",
+            "nullable": true,
+            "description": "Why it was refunded, for example"
           }
         },
         "required": [
           "status",
           "kind",
+          "product",
           "credits",
-          "paidUntil"
+          "amountCents",
+          "plan",
+          "receiptUrl",
+          "note"
         ]
       },
       "LiveDto": {

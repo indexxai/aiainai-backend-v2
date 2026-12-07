@@ -1,17 +1,31 @@
 import { ApiProperty } from '@nestjs/swagger';
 
 export class PlanInfoDto {
-  @ApiProperty({ enum: ['free', 'pro'] }) key!: 'free' | 'pro';
+  @ApiProperty({ enum: ['free', 'pro', 'plus'] }) key!: 'free' | 'pro' | 'plus';
   @ApiProperty({ example: 'Free' }) label!: string;
-  @ApiProperty() monthlyCredits!: number;
+  @ApiProperty({ description: 'Credits every account gets each month (they expire at the month’s end)' })
+  monthlyCredits!: number;
   @ApiProperty() periodStart!: string;
   @ApiProperty({ description: 'When plan credits reset' }) periodEnd!: string;
   @ApiProperty({
     type: String,
     nullable: true,
-    description: 'Paid plans: paid up to this moment (one-time payments, no automatic renewal)',
+    description: 'Always null now: paid plans are bought once and kept for life',
   })
   paidUntil!: string | null;
+  @ApiProperty({ type: String, nullable: true, description: 'When the paid plan was bought' })
+  boughtAt!: string | null;
+}
+
+export class PlanOfferDto {
+  @ApiProperty({ enum: ['pro', 'plus'] }) plan!: 'pro' | 'plus';
+  @ApiProperty({ example: 'Jack Plus' }) label!: string;
+  @ApiProperty({
+    description: 'What it costs this account now, in US cents (an upgrade pays the difference)',
+  })
+  cents!: number;
+  @ApiProperty({ description: 'Credits it adds' }) credits!: number;
+  @ApiProperty({ description: 'From a lower paid plan' }) upgrade!: boolean;
 }
 
 export class CreditsInfoDto {
@@ -40,6 +54,10 @@ export class BillingSummaryDto {
   @ApiProperty({ type: [ToolUsageDto], description: 'Credits used by each tool this period, most first' })
   byTool!: ToolUsageDto[];
   @ApiProperty({ description: 'Credits used this period' }) usedThisPeriod!: number;
+  @ApiProperty({ type: [PlanOfferDto], description: 'Plans this account can buy, cheapest first' })
+  offers!: PlanOfferDto[];
+  @ApiProperty({ enum: ['live', 'sample', 'off'], description: 'Stripe, the local stand-in, or off' })
+  payments!: 'live' | 'sample' | 'off';
 }
 
 export class HistoryItemDto {
@@ -60,27 +78,50 @@ export class CheckoutRequestDto {
   @ApiProperty({ enum: ['topup', 'plan'] }) kind!: 'topup' | 'plan';
   @ApiProperty({ required: false, enum: ['500', '1200', '3000'], description: 'Top-ups: the credit pack' })
   pack?: string;
-  @ApiProperty({ required: false, enum: ['pro'], description: 'Plans: the plan to pay a month of' })
-  plan?: 'pro';
+  @ApiProperty({ required: false, enum: ['pro', 'plus'], description: 'Plans: the plan to buy (for life)' })
+  plan?: 'pro' | 'plus';
+  @ApiProperty({
+    required: false,
+    description: 'Close a checkout for the same thing that is still open, and start a new one',
+  })
+  fresh?: boolean;
 }
 
 export class CheckoutStartDto {
   @ApiProperty({ description: 'Stripe Checkout page to send the person to' }) url!: string;
+  @ApiProperty({ description: 'A checkout for the same thing was already open; this is that one' })
+  reused!: boolean;
 }
 
 export class CheckoutResultDto {
-  @ApiProperty({ enum: ['paid', 'pending', 'unpaid'] }) status!: 'paid' | 'pending' | 'unpaid';
+  @ApiProperty({ enum: ['paid', 'pending', 'unpaid', 'refunded', 'failed'] })
+  status!: 'paid' | 'pending' | 'unpaid' | 'refunded' | 'failed';
   @ApiProperty({ enum: ['topup', 'plan'] }) kind!: 'topup' | 'plan';
-  @ApiProperty() credits!: number;
-  @ApiProperty({ type: String, nullable: true }) paidUntil!: string | null;
+  @ApiProperty({ description: 'Pack id or plan key' }) product!: string;
+  @ApiProperty({ description: 'Credits this payment added' }) credits!: number;
+  @ApiProperty({ description: 'US cents' }) amountCents!: number;
+  @ApiProperty({ enum: ['free', 'pro', 'plus'], description: 'The plan the account is on now' })
+  plan!: 'free' | 'pro' | 'plus';
+  @ApiProperty({ type: String, nullable: true }) receiptUrl!: string | null;
+  @ApiProperty({ type: String, nullable: true, description: 'Why it was refunded, for example' })
+  note!: string | null;
 }
 
 export class PaymentItemDto {
   @ApiProperty() id!: string;
   @ApiProperty() at!: string;
   @ApiProperty({ example: '1,200 credits' }) item!: string;
+  @ApiProperty({ enum: ['topup', 'plan'] }) kind!: 'topup' | 'plan';
+  @ApiProperty() product!: string;
+  @ApiProperty() credits!: number;
   @ApiProperty({ description: 'US cents' }) amountCents!: number;
   @ApiProperty() currency!: string;
+  @ApiProperty({ enum: ['paid', 'refunded', 'partly_refunded', 'failed', 'disputed'] })
+  status!: 'paid' | 'refunded' | 'partly_refunded' | 'failed' | 'disputed';
+  @ApiProperty({ type: String, nullable: true }) note!: string | null;
+  @ApiProperty({ type: String, nullable: true, description: 'Stripe’s receipt page' }) receiptUrl!:
+    string | null;
+  @ApiProperty({ description: 'US cents refunded' }) refundedCents!: number;
 }
 
 export class PaymentsDto {

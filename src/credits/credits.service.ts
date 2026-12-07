@@ -257,6 +257,48 @@ export class CreditsService {
     });
   }
 
+  /**
+   * Take back bought credits after a refund or a bank dispute: up to `amount`, from the
+   * top-up bucket only, and never below zero (credits already used are not charged back).
+   * Returns how many were taken.
+   */
+  async revoke(input: { workspaceId: Id; amount: number; key: string; reason: string }): Promise<number> {
+    assertCredits(input.amount);
+    const ws = oid(input.workspaceId);
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.tx(async (session) => {
+          if (await this.seen(ws, input.key, session)) return 0;
+          const acc = await this.accounts.findOne({ workspaceId: ws }, null, { session }).lean();
+          const take = Math.min(input.amount, acc?.topup ?? 0);
+          if (take > 0) {
+            const updated = await this.accounts.findOneAndUpdate(
+              { workspaceId: ws, topup: { $gte: take } },
+              { $inc: { topup: -take } },
+              { session },
+            );
+            if (!updated)
+              throw new AppError('conflict', 'Credits changed while taking them back.', HttpStatus.CONFLICT);
+          }
+          // Written even when nothing was left, so the history explains it and a retry is a no-op.
+          await this.write(session, [
+            {
+              workspaceId: ws,
+              type: 'adjustment',
+              bucket: 'topup',
+              amount: -take,
+              idempotencyKey: input.key,
+              reason: input.reason,
+            },
+          ]);
+          return take;
+        });
+      } catch (err) {
+        if (attempt >= 2 || !(err instanceof AppError) || err.code !== 'conflict') throw err;
+      }
+    }
+  }
+
   private async seen(ws: Types.ObjectId, key: string, session: ClientSession): Promise<boolean> {
     return !!(await this.entries.exists({ workspaceId: ws, idempotencyKey: key }).session(session));
   }

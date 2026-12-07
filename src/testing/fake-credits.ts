@@ -8,6 +8,8 @@ import { AppError } from '../common/api-error.js';
  */
 export class FakeCredits {
   readonly balances = new Map<string, number>();
+  /** The part of each balance that is bought credits (never expire), like CreditsService's buckets. */
+  readonly topups = new Map<string, number>();
   readonly calls: Array<{ op: string; amount?: number; actual?: number }> = [];
   /** Ledger-style rows for grants and expiries (what the billing history shows). */
   readonly entries: Array<{
@@ -46,9 +48,15 @@ export class FakeCredits {
     return k;
   }
 
+  private topupOf(k: string) {
+    return Math.min(this.topups.get(k) ?? 0, this.balances.get(k)!);
+  }
+
   async balance(ws: unknown) {
-    const plan = this.balances.get(this.bal(ws))!;
-    return { plan, topup: 0, held: 0, spendable: plan };
+    const k = this.bal(ws);
+    const total = this.balances.get(k)!;
+    const topup = this.topupOf(k);
+    return { plan: total - topup, topup, held: 0, spendable: total };
   }
 
   async grant(i: { workspaceId: unknown; amount: number; key?: string; reason?: string; bucket?: string }) {
@@ -58,6 +66,7 @@ export class FakeCredits {
       this.keys.add(`${k}:${i.key}`);
     }
     this.balances.set(k, this.balances.get(k)! + i.amount);
+    if (i.bucket === 'topup') this.topups.set(k, (this.topups.get(k) ?? 0) + i.amount);
     this.record({
       workspaceId: k,
       type: i.bucket === 'topup' ? 'topup' : 'grant',
@@ -71,8 +80,8 @@ export class FakeCredits {
     const k = this.bal(i.workspaceId);
     if (this.keys.has(`${k}:${i.key}`)) return 0;
     this.keys.add(`${k}:${i.key}`);
-    const left = this.balances.get(k)!;
-    this.balances.set(k, 0);
+    const left = this.balances.get(k)! - this.topupOf(k);
+    this.balances.set(k, this.balances.get(k)! - left);
     if (left)
       this.record({
         workspaceId: k,
@@ -82,6 +91,17 @@ export class FakeCredits {
         key: i.key,
       });
     return left;
+  }
+
+  async revoke(i: { workspaceId: unknown; amount: number; key: string; reason: string }) {
+    const k = this.bal(i.workspaceId);
+    if (this.keys.has(`${k}:${i.key}`)) return 0;
+    this.keys.add(`${k}:${i.key}`);
+    const take = Math.min(i.amount, this.topupOf(k));
+    this.balances.set(k, this.balances.get(k)! - take);
+    this.topups.set(k, this.topupOf(k) - take);
+    this.record({ workspaceId: k, type: 'adjustment', amount: -take, reason: i.reason, key: i.key });
+    return take;
   }
 
   async hold(i: { workspaceId: unknown; amount: number }) {
@@ -98,6 +118,8 @@ export class FakeCredits {
         },
       );
     this.balances.set(k, have - i.amount);
+    // Monthly credits go first; whatever is left of the balance can't be more than the bought part.
+    this.topups.set(k, Math.min(this.topups.get(k) ?? 0, have - i.amount));
     const holdId = `h${++this.n}`;
     this.holds.set(holdId, { ws: k, amount: i.amount });
     this.calls.push({ op: 'hold', amount: i.amount });

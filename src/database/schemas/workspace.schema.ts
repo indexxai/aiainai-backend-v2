@@ -2,7 +2,8 @@ import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Types, type HydratedDocument } from 'mongoose';
 import { baseSchemaOptions } from '../schema-options.js';
 
-export const PLANS = ['free', 'pro'] as const;
+/** Free, Jack Personal (`pro`) and Jack Plus (`plus`). Paid plans are bought once and kept for life. */
+export const PLANS = ['free', 'pro', 'plus'] as const;
 export type Plan = (typeof PLANS)[number];
 
 /** Spaces: everyone has a Personal space; a Business space is added when they set one up. */
@@ -34,8 +35,13 @@ export class Workspace {
   @Prop({ type: Date, required: true }) periodEnd!: Date;
   /** Plan periods are counted in whole months from here (the day a paid plan started). */
   @Prop({ type: Date }) planAnchor?: Date;
-  /** Jack Personal is paid up to this moment (one-time payments, a month each). */
+  /**
+   * Old monthly payments only: the paid plan ended at this moment. Plans bought now are for
+   * life, so this is null (and old values are cleared when the server starts).
+   */
   @Prop({ type: Date, default: null }) proUntil?: Date | null;
+  /** When the current paid plan was bought (null on Free or a plan given by hand). */
+  @Prop({ type: Date, default: null }) planBoughtAt?: Date | null;
   /** Checkout sessions already applied to this plan, so a payment never counts twice. */
   @Prop({ type: [String], default: [] }) appliedPayments!: string[];
   @Prop({ type: String }) stripeCustomerId?: string;

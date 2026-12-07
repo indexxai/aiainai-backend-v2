@@ -14,6 +14,7 @@ import { AUTO } from '../models/models.logic.js';
 import { ModelsService } from '../models/models.service.js';
 import type { ImageRatio } from '../models/providers.js';
 import { StorageService } from '../storage/storage.service.js';
+import { planIncludes } from '../plans/plans.config.js';
 import type { ImageCapabilitiesDto, ImageGenerationDto, ImageListDto, ReferenceDto } from './images.dto.js';
 import {
   CUTOUT_CREDITS,
@@ -195,7 +196,7 @@ export class ImagesService implements OnModuleInit, OnModuleDestroy {
     index: number,
     tool: 'upscale' | 'cutout',
   ): Promise<ImageGenerationDto> {
-    if (actor.plan !== TOOL_PLAN)
+    if (!planIncludes(actor.plan, TOOL_PLAN))
       throw new AppError(
         'upgrade_required',
         tool === 'upscale'
@@ -366,7 +367,7 @@ export class ImagesService implements OnModuleInit, OnModuleDestroy {
       upscale: tools.upscale,
       removeBackground: tools.cutout,
       toolsPlan: TOOL_PLAN,
-      toolsIncluded: actor.plan === TOOL_PLAN,
+      toolsIncluded: planIncludes(actor.plan, TOOL_PLAN),
       upscaleCredits: UPSCALE_CREDITS,
       removeBackgroundCredits: CUTOUT_CREDITS,
       variationCount: VARIATION_COUNT,
