@@ -22,6 +22,7 @@ import { WorkspacesService } from '../workspaces/workspaces.service.js';
 import {
   AddressDto,
   AppDto,
+  AppEstimateDto,
   AppSummaryDto,
   BriefDto,
   BuildAppDto,
@@ -32,16 +33,19 @@ import {
   SaveAppFileDto,
   StopAppResultDto,
 } from './apps.dto.js';
+import { CreditsService } from '../credits/credits.service.js';
 import { AppsService, type AppActor } from './apps.service.js';
 
 const name = z.string().trim().min(1, 'Give the app a name').max(120);
 const createInput = z.object({ name, kind: z.enum(['website', 'mobile']).default('website') }).strict();
 const buildInput = z
   .object({
-    request: z.string().trim().min(1, 'Say what to build').max(4000),
+    request: z.string().trim().min(1, 'Say what to build').max(4000).optional(),
+    resume: z.boolean().optional(),
     model: z.string().trim().min(1).max(64).optional(),
   })
-  .strict();
+  .strict()
+  .refine((v) => v.resume || v.request, { message: 'Say what to build', path: ['request'] });
 const planInput = z
   .object({
     request: z.string().trim().min(1, 'Say what you want').max(4000),
@@ -60,6 +64,7 @@ export class AppsController {
   constructor(
     private readonly apps: AppsService,
     private readonly workspaces: WorkspacesService,
+    private readonly credits: CreditsService,
   ) {}
 
   private async actor(user: SessionUser): Promise<AppActor> {
@@ -204,11 +209,21 @@ export class AppsController {
   ): Promise<void> {
     const input = parseInput(buildInput, body ?? {});
     const actor = await this.actor(user);
-    const app = await this.apps.prepareBuild(actor, id);
+    const app = await this.apps.prepareBuild(actor, id, { resume: input.resume });
     const requestId = requestIdOf(req, res);
     await sendSse(req, res, runKey.app(id), (signal) =>
       this.apps.build(actor, app, input, signal, requestId),
     );
+  }
+
+  @Get(':id/estimate')
+  @ApiOperation({ summary: 'About what building, changing or finishing this app costs, and the balance' })
+  @ApiOkResponse({ type: AppEstimateDto })
+  async estimate(@CurrentUser() user: SessionUser, @Param('id') id: string): Promise<AppEstimateDto> {
+    const { workspace, billing } = await this.workspaces.forRequest(user);
+    const actor = { userId: user.id, workspaceId: workspace._id, plan: billing.plan };
+    const { spendable } = await this.credits.balance(billing._id);
+    return this.apps.estimate(actor, id, spendable);
   }
 
   @Get(':id/address')

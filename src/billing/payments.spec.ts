@@ -273,6 +273,16 @@ describe('PaymentsService', () => {
     expect(await balance()).toBe(100);
   });
 
+  it('comes back to the project it was paid from', async () => {
+    const { svc, doc, checkout } = await setup();
+    const r = await svc.start(await doc(), { id: 'u1' }, { kind: 'topup', pack: '500' }, 'http://app', {
+      returnTo: '/apps/6750c0ffee0000000000abcd',
+    });
+    const s = checkout.sessions.get(r.url.split('/').pop()!)!;
+    expect(s.successUrl).toContain('&return=%2Fapps%2F6750c0ffee0000000000abcd');
+    expect(s.cancelUrl).toBe('http://app/apps/6750c0ffee0000000000abcd?checkout=cancelled');
+  });
+
   it('refuses another workspace’s payment', async () => {
     const { svc, pay } = await setup();
     const id = await pay({ kind: 'topup', pack: '500' });

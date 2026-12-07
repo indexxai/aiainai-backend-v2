@@ -37,6 +37,15 @@ export interface GatewayRequest {
   price?: { credits: number; onStop?: (textSoFar: string) => number };
   /** Added to the price for long inputs, e.g. attached files (1 credit per ~40,000 characters). */
   extraCredits?: number;
+  /**
+   * Charge by size instead of a fixed price: `hold` credits are reserved before the call, then
+   * `charge` decides from the tokens actually used (stopped part-way: from what was written).
+   * Anything above the hold is taken from what is left.
+   */
+  meter?: {
+    hold: (model: ModelInfo) => number;
+    charge: (model: ModelInfo, usage: { inputTokens: number; outputTokens: number }) => number;
+  };
 }
 
 export type GatewayEvent =
@@ -111,6 +120,15 @@ export class GatewayService {
       if (tried.length && err instanceof AppError && err.code === 'model_unavailable')
         throw toGatewayError(null);
       throw err;
+    }
+  }
+
+  /** The model a request would use now (for estimates), or null when none can serve it. */
+  async modelFor(model: string, plan: GatewayRequest['plan'], chars = 0): Promise<ModelInfo | null> {
+    try {
+      return (await this.models.resolve(model, plan, { chars }, { tried: [] })).model;
+    } catch {
+      return null;
     }
   }
 
@@ -233,9 +251,16 @@ export class GatewayService {
           state = 'stopped';
           upstream.abort();
         }
+        // Stopped before the provider reported usage: count what was written.
+        const used = tokens.outputTokens
+          ? tokens
+          : { inputTokens: Math.ceil(chars / 4), outputTokens: Math.ceil(written.length / 4) };
         charged = await this.finish(req, model, holdId, ref, {
-          actual:
-            state === 'ok'
+          actual: req.meter
+            ? state === 'ok' || (state === 'stopped' && produced)
+              ? req.meter.charge(model, used)
+              : 0
+            : state === 'ok'
               ? priceOf(req, model)
               : state === 'stopped' && produced
                 ? stopCharge(req, model, written)
@@ -740,7 +765,8 @@ const MAX_AUTO_ATTEMPTS = 3;
 const holdKey = (key: string, attempt: number) =>
   attempt === 1 ? `ai:${key}` : `ai:${key}:fallback-${attempt}`;
 
-function priceOf(req: Pick<GatewayRequest, 'price' | 'extraCredits'>, model: ModelInfo): number {
+function priceOf(req: Pick<GatewayRequest, 'price' | 'extraCredits' | 'meter'>, model: ModelInfo): number {
+  if (req.meter) return Math.max(1, Math.ceil(req.meter.hold(model)));
   return (req.price?.credits ?? model.credits) + Math.max(0, Math.floor(req.extraCredits ?? 0));
 }
 

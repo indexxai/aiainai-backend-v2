@@ -91,11 +91,24 @@ export class AppSummaryDto {
   @ApiProperty() id!: string;
   @ApiProperty() name!: string;
   @ApiProperty({ enum: ['website', 'mobile'] }) kind!: string;
-  @ApiProperty({ enum: ['idle', 'building', 'ready', 'stopped', 'failed'] }) status!: string;
+  @ApiProperty({ enum: ['idle', 'building', 'ready', 'stopped', 'failed', 'paused'] }) status!: string;
   @ApiProperty() fileCount!: number;
   @ApiProperty() credits!: number;
   @ApiProperty() updatedAt!: string;
   @ApiProperty({ type: LiveDto, nullable: true }) live!: LiveDto | null;
+}
+
+export class AppPendingDto {
+  @ApiProperty({ type: [String], description: 'What is left, in plain words' }) what!: string[];
+}
+
+export class AppEstimateDto {
+  @ApiProperty({ description: 'Credits the account can spend now' }) balance!: number;
+  @ApiProperty({ description: 'About what building this plan costs (first build, with its checks)' })
+  build!: number;
+  @ApiProperty({ description: 'About what one change to the current files costs' }) change!: number;
+  @ApiProperty({ type: Number, nullable: true, description: 'About what finishing a paused build costs' })
+  finish!: number | null;
 }
 
 export class AppDto extends AppSummaryDto {
@@ -103,6 +116,8 @@ export class AppDto extends AppSummaryDto {
   @ApiProperty({ type: [AppStepDto] }) steps!: AppStepDto[];
   @ApiProperty({ type: String, nullable: true }) error!: string | null;
   @ApiProperty({ type: BriefDto, nullable: true }) brief!: BriefDto | null;
+  @ApiProperty({ type: AppPendingDto, nullable: true, description: 'Paused: what is left to build' })
+  pending!: AppPendingDto | null;
 }
 
 export class CreateAppDto {
@@ -111,7 +126,8 @@ export class CreateAppDto {
 }
 
 export class BuildAppDto {
-  @ApiProperty({ maxLength: 4000, description: 'What to build, or what to change' }) request!: string;
+  @ApiPropertyOptional({ maxLength: 4000, description: 'What to build, or what to change' }) request?: string;
+  @ApiPropertyOptional({ description: 'Carry on a build that paused when credits ran out' }) resume?: boolean;
   @ApiPropertyOptional({ description: 'A model key or "auto"' }) model?: string;
 }
 

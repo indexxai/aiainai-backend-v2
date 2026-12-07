@@ -44,13 +44,21 @@ import { PaymentsService } from './payments.service.js';
 import { BillingService } from './billing.service.js';
 
 const historyQuery = z.object({ cursor: z.string().max(40).optional() });
+/** Where to come back to after paying: a project in Websites & apps. */
+const returnTo = z.string().regex(/^\/apps\/[a-f0-9]{24}$/);
 const checkoutBody = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('topup'),
     pack: z.enum(PACK_IDS as [string, ...string[]]),
     fresh: z.boolean().optional(),
+    returnTo: returnTo.optional(),
   }),
-  z.object({ kind: z.literal('plan'), plan: z.enum(['pro', 'plus']), fresh: z.boolean().optional() }),
+  z.object({
+    kind: z.literal('plan'),
+    plan: z.enum(['pro', 'plus']),
+    fresh: z.boolean().optional(),
+    returnTo: returnTo.optional(),
+  }),
 ]);
 const simulateEvent = z.enum(['refund', 'dispute-open', 'dispute-won', 'dispute-lost', 'fail']);
 const sampleAction = z.enum(['pay', 'decline', 'cancel']);
@@ -100,16 +108,14 @@ export class BillingController {
   @ApiBody({ type: CheckoutRequestDto })
   @ApiOkResponse({ type: CheckoutStartDto })
   async checkout(@CurrentUser() user: SessionUser, @Body() raw: unknown): Promise<CheckoutStartDto> {
-    const { fresh, ...body } = parseInput(checkoutBody, raw);
+    const { fresh, returnTo, ...body } = parseInput(checkoutBody, raw);
     const ws = await this.workspaces.ensureForUser(user);
     return this.payments.start(
       ws,
       user,
       body as Parameters<PaymentsService['start']>[2],
       this.config.get('APP_URL', { infer: true }),
-      {
-        fresh,
-      },
+      { fresh, returnTo },
     );
   }
 

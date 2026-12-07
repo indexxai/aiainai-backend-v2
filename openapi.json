@@ -4172,6 +4172,47 @@
         ]
       }
     },
+    "/api/apps/{id}/estimate": {
+      "get": {
+        "operationId": "AppsController_estimate",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppEstimateDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "About what building, changing or finishing this app costs, and the balance",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
     "/api/apps/{id}/address": {
       "get": {
         "operationId": "AppsController_address",
@@ -8584,6 +8625,11 @@
           "fresh": {
             "type": "boolean",
             "description": "Close a checkout for the same thing that is still open, and start a new one"
+          },
+          "returnTo": {
+            "type": "string",
+            "example": "/apps/6750c0ffee0000000000abcd",
+            "description": "A project to come back to after paying"
           }
         },
         "required": [
@@ -8735,7 +8781,8 @@
               "building",
               "ready",
               "stopped",
-              "failed"
+              "failed",
+              "paused"
             ]
           },
           "fileCount": {
@@ -8989,6 +9036,21 @@
           "questions"
         ]
       },
+      "AppPendingDto": {
+        "type": "object",
+        "properties": {
+          "what": {
+            "description": "What is left, in plain words",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "what"
+        ]
+      },
       "AppDto": {
         "type": "object",
         "properties": {
@@ -9012,7 +9074,8 @@
               "building",
               "ready",
               "stopped",
-              "failed"
+              "failed",
+              "paused"
             ]
           },
           "fileCount": {
@@ -9057,6 +9120,16 @@
                 "$ref": "#/components/schemas/BriefDto"
               }
             ]
+          },
+          "pending": {
+            "nullable": true,
+            "description": "Paused: what is left to build",
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AppPendingDto"
+              }
+            ]
           }
         },
         "required": [
@@ -9071,7 +9144,8 @@
           "files",
           "steps",
           "error",
-          "brief"
+          "brief",
+          "pending"
         ]
       },
       "SaveAppFileDto": {
@@ -9135,13 +9209,42 @@
             "maxLength": 4000,
             "description": "What to build, or what to change"
           },
+          "resume": {
+            "type": "boolean",
+            "description": "Carry on a build that paused when credits ran out"
+          },
           "model": {
             "type": "string",
             "description": "A model key or \"auto\""
           }
+        }
+      },
+      "AppEstimateDto": {
+        "type": "object",
+        "properties": {
+          "balance": {
+            "type": "number",
+            "description": "Credits the account can spend now"
+          },
+          "build": {
+            "type": "number",
+            "description": "About what building this plan costs (first build, with its checks)"
+          },
+          "change": {
+            "type": "number",
+            "description": "About what one change to the current files costs"
+          },
+          "finish": {
+            "type": "number",
+            "nullable": true,
+            "description": "About what finishing a paused build costs"
+          }
         },
         "required": [
-          "request"
+          "balance",
+          "build",
+          "change",
+          "finish"
         ]
       },
       "AddressDto": {
