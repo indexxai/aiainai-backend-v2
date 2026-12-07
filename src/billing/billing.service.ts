@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Types, type Model } from 'mongoose';
 import { CreditEntry, type EntryType } from '../credits/credit.schema.js';
@@ -8,6 +8,8 @@ import type { Plan } from '../database/schemas/workspace.schema.js';
 import { ModelsService } from '../models/models.service.js';
 import { PLAN_LIMITS } from '../plans/plans.config.js';
 import type { BillingSummaryDto, HistoryDto, HistoryItemDto } from './billing.dto.js';
+import { CHECKOUT, type Checkout } from './checkout.js';
+import { PAID_PLANS, quotePlan } from './payments.logic.js';
 
 export const TOOL_LABELS: Record<string, string> = {
   chat: 'AI Chat',
@@ -28,6 +30,7 @@ interface WorkspaceLike {
   periodStart: Date;
   periodEnd: Date;
   proUntil?: Date | null;
+  planBoughtAt?: Date | null;
 }
 
 type UsageRow = UsageEvent & { _id: Types.ObjectId; createdAt: Date };
@@ -41,6 +44,7 @@ export class BillingService {
     private readonly models: ModelsService,
     @InjectModel(UsageEvent.name) private readonly usage: Model<UsageEvent>,
     @InjectModel(CreditEntry.name) private readonly entries: Model<CreditEntry>,
+    @Inject(CHECKOUT) private readonly checkout: Checkout,
   ) {}
 
   async summary(ws: WorkspaceLike): Promise<BillingSummaryDto> {
@@ -63,8 +67,17 @@ export class BillingService {
         monthlyCredits: limits.monthlyCredits,
         periodStart: ws.periodStart.toISOString(),
         periodEnd: ws.periodEnd.toISOString(),
-        paidUntil: ws.plan === 'pro' && ws.proUntil ? ws.proUntil.toISOString() : null,
+        paidUntil: null,
+        boughtAt: ws.plan !== 'free' && ws.planBoughtAt ? new Date(ws.planBoughtAt).toISOString() : null,
       },
+      // What this account can buy: the full price from Free, the difference from a lower plan.
+      offers: PAID_PLANS.flatMap((p) => {
+        const q = quotePlan(ws.plan, p);
+        return q
+          ? [{ plan: p, label: PLAN_LIMITS[p].label, cents: q.cents, credits: q.credits, upgrade: q.upgrade }]
+          : [];
+      }),
+      payments: this.checkout.mode,
       credits: { ...bal, monthly: limits.monthlyCredits },
       // Files arrive in a later milestone; nothing is stored yet.
       storage: { usedBytes: 0, limitBytes: limits.storageBytes },

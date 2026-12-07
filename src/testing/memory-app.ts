@@ -11,7 +11,7 @@ import { AuthGuard } from '../auth/auth.guard.js';
 import { AUTH } from '../auth/auth.tokens.js';
 import { BillingController } from '../billing/billing.controller.js';
 import { BillingService } from '../billing/billing.service.js';
-import { CHECKOUT, SampleCheckout } from '../billing/checkout.js';
+import { CHECKOUT, SampleCheckout, StripeCheckout } from '../billing/checkout.js';
 import { PaymentsService } from '../billing/payments.service.js';
 import { PaymentSchema } from '../database/schemas/payment.schema.js';
 import { ImagesController } from '../images/images.controller.js';
@@ -37,6 +37,7 @@ import { AiModelSchema } from '../database/schemas/ai-model.schema.js';
 import { ChatSchema, MessageSchema } from '../database/schemas/chat.schema.js';
 import { UsageEventSchema } from '../database/schemas/usage-event.schema.js';
 import { ONBOARDING_PENDING, UserProfileSchema } from '../database/schemas/user-profile.schema.js';
+import { PLAN_LIMITS } from '../plans/plans.config.js';
 import { WorkspaceSchema, type Plan, type Workspace } from '../database/schemas/workspace.schema.js';
 import { SpacesController } from '../spaces/spaces.controller.js';
 import { HomeController } from '../home/home.controller.js';
@@ -201,7 +202,7 @@ export async function createMemoryApp(opts: MemoryAppOptions = {}): Promise<INes
       bucket: 'plan',
       amount: opts.credits ?? 100,
       key: `plan:${ws._id.toHexString()}`,
-      reason: `${plan === 'pro' ? 'Jack Personal' : 'Jack Free'} monthly credits`,
+      reason: `${PLAN_LIMITS[plan].label} monthly credits`,
     });
     return ws as never;
   };
@@ -276,7 +277,13 @@ export async function createMemoryApp(opts: MemoryAppOptions = {}): Promise<INes
       ChatsService,
       BillingService,
       PaymentsService,
-      { provide: CHECKOUT, useValue: new SampleCheckout() },
+      {
+        provide: CHECKOUT,
+        // Real Stripe (test keys) when STRIPE_SECRET_KEY is set; otherwise the sample payment page.
+        useValue: process.env.STRIPE_SECRET_KEY
+          ? new StripeCheckout(process.env.STRIPE_SECRET_KEY, process.env.STRIPE_WEBHOOK_SECRET)
+          : new SampleCheckout(),
+      },
       DocsService,
       DocsSharingService,
       DocsVersionsService,

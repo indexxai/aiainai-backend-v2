@@ -1,7 +1,7 @@
 import type { Plan } from '../database/schemas/workspace.schema.js';
-import { monthsAfter } from '../plans/plans.config.js';
+import { PLAN_RANK } from '../plans/plans.config.js';
 
-/** Credit packs sold as one-time top-ups (US cents). Same rate as Jack Personal, a bonus on bigger packs. */
+/** Credit packs sold as one-time top-ups (US cents). Bigger packs carry a bonus. */
 export const TOPUP_PACKS = {
   '500': { credits: 500, cents: 500 },
   '1200': { credits: 1200, cents: 1000 },
@@ -10,58 +10,56 @@ export const TOPUP_PACKS = {
 export type PackId = keyof typeof TOPUP_PACKS;
 export const PACK_IDS = Object.keys(TOPUP_PACKS) as PackId[];
 
-/** One month of a paid plan, paid once (no automatic renewal). */
-export const PLAN_PRICES = { pro: { cents: 2000, label: 'Jack Personal' } } as const;
+/**
+ * Paid plans: paid once, kept for life (no renewals). The credits come once, with the purchase,
+ * and never expire.
+ */
+export const PLAN_PRICES = {
+  pro: { cents: 2000, credits: 2000, label: 'Jack Personal' },
+  plus: { cents: 5000, credits: 7500, label: 'Jack Plus' },
+} as const;
 export type PaidPlan = keyof typeof PLAN_PRICES;
+export const PAID_PLANS = Object.keys(PLAN_PRICES) as PaidPlan[];
 
-export interface PlanState {
-  plan: Plan;
-  periodStart: Date;
-  periodEnd: Date;
-  planAnchor?: Date | null;
-  proUntil?: Date | null;
-}
+const listCents = (p: Plan) => (p === 'free' ? 0 : PLAN_PRICES[p].cents);
+const listCredits = (p: Plan) => (p === 'free' ? 0 : PLAN_PRICES[p].credits);
 
-export type PlanChange =
-  | {
-      mode: 'upgrade';
-      set: { plan: 'pro'; planAnchor: Date; periodStart: Date; periodEnd: Date; proUntil: Date };
-    }
-  | { mode: 'extend'; set: { proUntil: Date } };
-
-/**
- * What one paid month of Jack Personal does. On Free: Personal starts now, for a month (plan
- * credits are replaced by Personal's). Already on Personal: one more month after the paid one,
- * on the same day of the month.
- */
-export function planAfterPayment(ws: PlanState, now: Date): PlanChange {
-  if (ws.plan !== 'pro') {
-    const end = monthsAfter(now, 1);
-    return {
-      mode: 'upgrade',
-      set: { plan: 'pro', planAnchor: now, periodStart: now, periodEnd: end, proUntil: end },
-    };
-  }
-  const anchor = ws.planAnchor ?? ws.periodStart;
-  const paid = ws.proUntil && ws.proUntil > ws.periodEnd ? ws.proUntil : ws.periodEnd;
-  return { mode: 'extend', set: { proUntil: monthsAfter(anchor, monthsFrom(anchor, paid) + 1) } };
-}
-
-/** Whole months from `anchor` to `date` (the first month boundary at or after it). */
-export function monthsFrom(anchor: Date, date: Date): number {
-  let n = Math.max(
-    0,
-    (date.getUTCFullYear() - anchor.getUTCFullYear()) * 12 + date.getUTCMonth() - anchor.getUTCMonth() - 1,
-  );
-  while (monthsAfter(anchor, n) < date) n++;
-  return n;
+export interface PlanQuote {
+  plan: PaidPlan;
+  /** The plan the person is on now; an upgrade pays the difference from it. */
+  from: Plan;
+  cents: number;
+  credits: number;
+  upgrade: boolean;
 }
 
 /**
- * The plan for the period starting at `start`. A paid Personal month ends at `proUntil`; a
- * Personal plan without one was given by hand (or before payments) and stays.
+ * What buying `target` costs someone on `current`: the full price from Free, the difference from
+ * a lower paid plan (and the difference in credits, so everyone ends up with the same credits
+ * from plans). Null when they already have it or something better.
  */
-export function planForPeriod(ws: Pick<PlanState, 'plan' | 'proUntil'>, start: Date): Plan {
-  if (ws.plan !== 'pro') return ws.plan;
-  return !ws.proUntil || ws.proUntil > start ? 'pro' : 'free';
+export function quotePlan(current: Plan, target: PaidPlan): PlanQuote | null {
+  if (PLAN_RANK[current] >= PLAN_RANK[target]) return null;
+  return {
+    plan: target,
+    from: current,
+    cents: PLAN_PRICES[target].cents - listCents(current),
+    credits: PLAN_PRICES[target].credits - listCredits(current),
+    upgrade: current !== 'free',
+  };
+}
+
+/** What a checkout's product and starting plan should have cost (the webhook checks the amount). */
+export function expectedPlanCents(from: Plan, target: PaidPlan): number | null {
+  return quotePlan(from, target)?.cents ?? null;
+}
+
+/**
+ * The plan for the period starting at `start`. Plans bought now are for life. Old one-month
+ * payments ended at `proUntil` (cleared when the server starts, so this only matters for a
+ * database that hasn't been through that yet).
+ */
+export function planForPeriod(ws: { plan: Plan; proUntil?: Date | null }, start: Date): Plan {
+  if (ws.plan === 'free') return ws.plan;
+  return !ws.proUntil || ws.proUntil > start ? ws.plan : 'free';
 }

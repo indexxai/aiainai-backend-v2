@@ -85,10 +85,12 @@ export function isServable(m: ModelInfo, av: Availability): boolean {
   return m.status === 'live' && routeOf(m, av) !== null;
 }
 
-export const allowedOn = (m: Pick<ModelInfo, 'plans'>, plan: Plan) => m.plans.includes(plan);
+/** Plus includes everything in Personal. */
+export const allowedOn = (m: Pick<ModelInfo, 'plans'>, plan: Plan) =>
+  m.plans.includes(plan) || (plan === 'plus' && m.plans.includes('pro'));
 
 /** Cheapest plan that includes the model, for the "Pro" badge. */
-export function requiredPlan(m: Pick<ModelInfo, 'plans'>): Plan {
+export function requiredPlan(m: Pick<ModelInfo, 'plans'>): 'free' | 'pro' {
   return m.plans.includes('free') ? 'free' : 'pro';
 }
 

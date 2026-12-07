@@ -4,13 +4,30 @@ import type { Plan } from '../database/schemas/workspace.schema.js';
  * Plan limits from the Billing designs. These are defaults for a new database; once the
  * Admin plan editor exists, the stored values win.
  */
+/** Credits every account gets each month, whatever its plan (they expire at the month's end). */
+export const FREE_MONTHLY = 100;
+
 export const PLAN_LIMITS: Record<
   Plan,
   { monthlyCredits: number; storageBytes: number; label: string; historyDays: number }
 > = {
-  free: { monthlyCredits: 100, storageBytes: 1 * 1024 ** 3, label: 'Jack Free', historyDays: 7 },
-  pro: { monthlyCredits: 2000, storageBytes: 20 * 1024 ** 3, label: 'Jack Personal', historyDays: 90 },
+  free: { monthlyCredits: FREE_MONTHLY, storageBytes: 1 * 1024 ** 3, label: 'Jack Free', historyDays: 7 },
+  // Paid plans are bought once: their credits come with the purchase (see PLAN_PRICES) and never
+  // expire. Every plan keeps Free's monthly allowance on top.
+  pro: {
+    monthlyCredits: FREE_MONTHLY,
+    storageBytes: 20 * 1024 ** 3,
+    label: 'Jack Personal',
+    historyDays: 90,
+  },
+  plus: { monthlyCredits: FREE_MONTHLY, storageBytes: 20 * 1024 ** 3, label: 'Jack Plus', historyDays: 90 },
 };
+
+/** Higher plans include everything in lower ones. */
+export const PLAN_RANK: Record<Plan, number> = { free: 0, pro: 1, plus: 2 };
+
+/** Whether `have` includes everything in `need` (Plus includes Personal, Personal includes Free). */
+export const planIncludes = (have: Plan, need: Plan): boolean => PLAN_RANK[have] >= PLAN_RANK[need];
 
 /** One calendar month from `start` (same day next month, clamped to month end). */
 export function periodEndFrom(start: Date): Date {
