@@ -7,6 +7,7 @@ import { ChatsModule } from '../src/chats/chats.module.js';
 import { ChatsService, type Actor, type StreamEvent } from '../src/chats/chats.service.js';
 import { CreditsService } from '../src/credits/credits.service.js';
 import { DataModule } from '../src/database/data.module.js';
+import { EmailModule } from '../src/email/email.module.js';
 import { AiModel } from '../src/database/schemas/ai-model.schema.js';
 import { MODEL_SEED } from '../src/models/registry.seed.js';
 
@@ -31,6 +32,7 @@ describeDb('ChatsService (real MongoDB)', () => {
         }),
         MongooseModule.forRoot(uri!, { dbName }),
         DataModule,
+        EmailModule,
         ChatsModule,
       ],
     }).compile();
