@@ -8710,6 +8710,16 @@
           "refundedCents": {
             "type": "number",
             "description": "US cents refunded"
+          },
+          "until": {
+            "type": "string",
+            "nullable": true,
+            "description": "Plans: paid up to here once applied"
+          },
+          "monthlyCredits": {
+            "type": "number",
+            "nullable": true,
+            "description": "Plans: credits each month"
           }
         },
         "required": [
@@ -8724,7 +8734,9 @@
           "status",
           "note",
           "receiptUrl",
-          "refundedCents"
+          "refundedCents",
+          "until",
+          "monthlyCredits"
         ]
       },
       "PaymentsDto": {

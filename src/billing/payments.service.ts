@@ -370,6 +370,9 @@ export class PaymentsService implements OnApplicationBootstrap {
         note: p.note ?? null,
         receiptUrl: p.receiptUrl ?? null,
         refundedCents: p.refundedCents ?? 0,
+        // Plans: paid up to here (as applied), for the "until 8 Jan 2027" note.
+        until: p.kind === 'plan' && p.until ? new Date(p.until).toISOString() : null,
+        monthlyCredits: p.kind === 'plan' ? (PLAN_LIMITS[p.product as Plan]?.monthlyCredits ?? null) : null,
       })),
     };
   }
@@ -572,7 +575,11 @@ export class PaymentsService implements OnApplicationBootstrap {
       const p = (await this.payments.findOne({ sessionId: session.id }).lean<PaymentRow>())!;
       if (p.appliedAs === 'start')
         // Last month's leftovers end with it, as at every monthly reset.
-        await this.credits.expirePlanCredits({ workspaceId: wsId, key: `expire:start:${key}` });
+        await this.credits.expirePlanCredits({
+          workspaceId: wsId,
+          key: `expire:start:${key}`,
+          reason: `Last month’s unused credits ended: ${label(plan)} started`,
+        });
       if (p.credits > 0)
         await this.credits.grant({
           workspaceId: wsId,

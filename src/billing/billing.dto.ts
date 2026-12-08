@@ -167,6 +167,10 @@ export class PaymentItemDto {
   @ApiProperty({ type: String, nullable: true, description: 'Stripe’s receipt page' }) receiptUrl!:
     string | null;
   @ApiProperty({ description: 'US cents refunded' }) refundedCents!: number;
+  @ApiProperty({ type: String, nullable: true, description: 'Plans: paid up to here once applied' })
+  until!: string | null;
+  @ApiProperty({ type: Number, nullable: true, description: 'Plans: credits each month' })
+  monthlyCredits!: number | null;
 }
 
 export class PaymentsDto {

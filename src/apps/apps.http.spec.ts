@@ -500,6 +500,25 @@ describe('apps over HTTP', () => {
     expect(px).not.toBe(p1);
   });
 
+  it('shows a phone app in a phone-sized frame at its address, and the app itself with ?app=1', async () => {
+    const id = (await send(a, 'post', '/apps', { name: 'Habits', kind: 'mobile' }).expect(200)).body
+      .id as string;
+    answer = 'An app.\n<<<FILE index.html>>>\n<head></head><h1>Today</h1>\n<<<END>>>\n';
+    await build(a, id, 'a habit tracker').expect(200);
+    const live = (await send(a, 'post', `/apps/${id}/publish`).expect(200)).body.live as {
+      handle: string;
+      slug: string;
+    };
+    const frame = await api().get(`/api/sites/${live.handle}/${live.slug}`).expect(200);
+    expect(frame.text).toContain(`<iframe src="/${live.handle}/${live.slug}?app=1"`);
+    expect(frame.text).not.toContain('<h1>Today</h1>');
+    const app = await api().get(`/api/sites/${live.handle}/${live.slug}?app=1`).expect(200);
+    expect(app.text).toContain('<h1>Today</h1>');
+    expect((await api().get(`/api/sites/${live.handle}/${live.slug}/index.html`).expect(200)).text).toContain(
+      '<h1>Today</h1>',
+    );
+  });
+
   it('refuses to put an app online when it has no page', async () => {
     const id = (await send(a, 'post', '/apps', { name: 'Only code' }).expect(200)).body.id as string;
     answer = 'x\n<<<FILE app.js>>>\nlet a=1\n<<<END>>>\n';
