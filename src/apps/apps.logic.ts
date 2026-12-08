@@ -370,19 +370,41 @@ const plain = (s: string) =>
  * Does the built website have exactly the pages the person approved? Compares the header links of
  * index.html with the plan (Home is the top of the page and needs no link). `extra` are links to
  * pages nobody asked for, `missing` are planned pages without a link.
+ *
+ * A header link can also jump to a part of a page (Services, Prices, Opening hours…). Those are
+ * not extra pages: a one-page site's whole menu is like that, and a link named after a planned
+ * block (`blocks`, the plan's sections) is one of them. Removing them would remove the content.
  */
-export function planFidelity(files: AppFile[], pages: string[]): { extra: string[]; missing: string[] } {
+export function planFidelity(
+  files: AppFile[],
+  pages: string[],
+  blocks: string[] = [],
+): { extra: string[]; missing: string[] } {
+  const want = pages.map(plain).filter((n) => n !== 'home');
+  // One page: every menu link is a part of it.
+  if (!want.length) return { extra: [], missing: [] };
   const html = files.find((f) => f.path === 'index.html')?.content ?? '';
   const nav = /<nav[^>]*>([\s\S]*?)<\/nav>/i.exec(html)?.[1] ?? '';
   const links = [...nav.matchAll(/<a\s[^>]*>([^<]+)<\/a>/gi)]
     .map((m) => plain(m[1]!))
     .filter((n) => n && n !== 'home');
-  const want = pages.map(plain).filter((n) => n !== 'home');
+  const parts = blocks.map(plain);
+  const isPart = (link: string) => {
+    const words = link
+      .split(/[^a-z0-9]+/)
+      .filter((w) => w.length >= 3 && !STOP_WORDS.has(w))
+      .map(stem);
+    return words.length > 0 && parts.some((b) => words.some((w) => b.includes(w)));
+  };
   return {
-    extra: links.filter((n) => !want.includes(n)),
+    extra: links.filter((n) => !want.includes(n) && !isPart(n)),
     missing: want.filter((n) => !links.includes(n)),
   };
 }
+
+const STOP_WORDS = new Set(['the', 'and', 'our', 'your', 'for', 'with', 'how', 'who', 'what', 'see', 'all']);
+/** "prices" → "price", "services" → "service", "hours" → "hour": enough to find the word in a block. */
+const stem = (w: string) => w.replace(/(?:ies)$/, 'y').replace(/(?<=[a-z]{3})s$/, '');
 
 /** The page names in the site's main menu (Home first), as written, or null when there is no menu. */
 export function navPages(files: AppFile[]): string[] | null {
