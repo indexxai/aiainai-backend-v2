@@ -27,6 +27,8 @@ export interface AppBuildFile {
 /** One request to Jack and what it changed: the step-by-step history of an app. */
 export interface AppBuildStep {
   request: string;
+  /** Pictures attached to the request (their paths). */
+  images?: string[];
   note: string;
   changed: string[];
   removed: string[];
@@ -65,7 +67,17 @@ export class AppBuild {
   @Prop({ type: String, enum: APP_KINDS, default: 'website' }) kind!: AppKind;
   @Prop({ type: [{ _id: false, path: String, content: String }], default: [] }) files!: AppBuildFile[];
   @Prop({
-    type: [{ _id: false, request: String, note: String, changed: [String], removed: [String], at: Date }],
+    type: [
+      {
+        _id: false,
+        request: String,
+        images: [String],
+        note: String,
+        changed: [String],
+        removed: [String],
+        at: Date,
+      },
+    ],
     default: [],
   })
   steps!: AppBuildStep[];

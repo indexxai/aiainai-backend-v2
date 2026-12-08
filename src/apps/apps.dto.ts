@@ -53,6 +53,8 @@ export class PlanResultDto {
 
 export class AppStepDto {
   @ApiProperty() request!: string;
+  @ApiProperty({ type: [String], description: 'Pictures attached to the request (their paths)' })
+  images!: string[];
   @ApiProperty({ description: 'What Jack said it was doing' }) note!: string;
   @ApiProperty({ type: [String] }) changed!: string[];
   @ApiProperty({ type: [String] }) removed!: string[];
@@ -135,6 +137,24 @@ export class AppBuildStateDto {
   @ApiProperty() updatedAt!: string;
 }
 
+/** A picture the person uploaded for the app. */
+export class AppAssetDto {
+  @ApiProperty({ example: 'images/shop-front-3f9a.webp', description: 'Where it sits in the project' })
+  path!: string;
+  @ApiProperty({ example: 'shop-front.jpg', description: 'Its name on the person’s device' }) name!: string;
+  @ApiProperty({ enum: ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] }) type!: string;
+  @ApiProperty({ description: 'Bytes' }) size!: number;
+  @ApiProperty() width!: number;
+  @ApiProperty() height!: number;
+}
+
+export class AddAppAssetDto {
+  @ApiProperty({ maxLength: 120, example: 'shop-front.jpg' }) name!: string;
+  @ApiProperty({ description: 'The picture, base64 (PNG, JPEG, WebP or GIF, up to 3 MB)' }) data!: string;
+  @ApiPropertyOptional() width?: number;
+  @ApiPropertyOptional() height?: number;
+}
+
 export class AppDto extends AppSummaryDto {
   @ApiProperty({ type: [AppFileDto] }) files!: AppFileDto[];
   @ApiProperty({ type: [AppStepDto] }) steps!: AppStepDto[];
@@ -148,6 +168,8 @@ export class AppDto extends AppSummaryDto {
     description: 'While building: what Jack is doing now',
   })
   progress!: AppProgressDto | null;
+  @ApiProperty({ type: [AppAssetDto], description: 'Pictures the person uploaded, oldest first' })
+  assets!: AppAssetDto[];
 }
 
 export class CreateAppDto {
@@ -158,6 +180,11 @@ export class CreateAppDto {
 export class BuildAppDto {
   @ApiPropertyOptional({ maxLength: 4000, description: 'What to build, or what to change' }) request?: string;
   @ApiPropertyOptional({ description: 'Carry on a build that paused when credits ran out' }) resume?: boolean;
+  @ApiPropertyOptional({
+    type: [String],
+    description: 'Pictures attached to this request (their paths, from POST /api/apps/{id}/assets)',
+  })
+  images?: string[];
   @ApiPropertyOptional({ description: 'A model key or "auto"' }) model?: string;
 }
 

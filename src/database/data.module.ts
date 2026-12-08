@@ -5,6 +5,7 @@ import { Chat, ChatSchema, Message, MessageSchema } from './schemas/chat.schema.
 import { DocVersion, DocVersionSchema } from './schemas/doc-version.schema.js';
 import { DocumentRecord, DocumentRecordSchema } from './schemas/document.schema.js';
 import { ImageGeneration, ImageGenerationSchema } from './schemas/image.schema.js';
+import { AppAsset, AppAssetSchema } from './schemas/app-asset.schema.js';
 import { AppBuild, AppBuildSchema } from './schemas/app-build.schema.js';
 import { Project, ProjectSchema } from './schemas/project.schema.js';
 import { UsageEvent, UsageEventSchema } from './schemas/usage-event.schema.js';
@@ -31,6 +32,7 @@ export const MODELS = [
   { name: UserProfile.name, schema: UserProfileSchema },
   { name: Project.name, schema: ProjectSchema },
   { name: AppBuild.name, schema: AppBuildSchema },
+  { name: AppAsset.name, schema: AppAssetSchema },
   { name: Chat.name, schema: ChatSchema },
   { name: Message.name, schema: MessageSchema },
   { name: DocumentRecord.name, schema: DocumentRecordSchema },

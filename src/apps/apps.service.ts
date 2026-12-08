@@ -6,6 +6,20 @@ import { AppError } from '../common/api-error.js';
 import { liveRuns, runKey } from '../common/live-runs.js';
 import { scoped } from '../database/scoped.js';
 import { AppBuild, type AppBuildProgress, type AppKind } from '../database/schemas/app-build.schema.js';
+import { AppAsset } from '../database/schemas/app-asset.schema.js';
+import {
+  ASSETS_SHOWN,
+  ASSET_MAX_BYTES,
+  ASSET_MAX_COUNT,
+  ASSET_MAX_TOTAL,
+  IMAGE_TOKENS,
+  assetPath,
+  bytesOf,
+  assetsText,
+  isAssetPath,
+  sniffImage,
+  type AssetInfo,
+} from './apps.assets.js';
 import type { Plan } from '../database/schemas/workspace.schema.js';
 import type { AppEstimateDto } from './apps.dto.js';
 import { estimates, expectedBuildOut, expectedChangeOut, passCredits, tokensOf } from './apps.pricing.js';
@@ -73,6 +87,7 @@ export class AppsService {
 
   constructor(
     @InjectModel(AppBuild.name) private readonly apps: Model<AppBuild>,
+    @InjectModel(AppAsset.name) private readonly assets: Model<AppAsset>,
     @InjectModel(UserProfile.name) private readonly profiles: Model<UserProfile>,
     private readonly gateway: GatewayService,
   ) {}
@@ -103,12 +118,89 @@ export class AppsService {
     };
   }
 
-  private dto(a: Lean): AppDto {
+  /** The pictures uploaded to an app (without their bytes), oldest first. */
+  private async assetsOf(appId: Types.ObjectId): Promise<AssetInfo[]> {
+    const rows = await this.assets
+      .find({ appId }, { data: 0 })
+      .sort({ createdAt: 1 })
+      .lean<Array<AssetInfo & { createdAt?: Date }>>();
+    return rows.map((r) => ({
+      path: r.path,
+      name: r.name,
+      type: r.type,
+      size: r.size,
+      width: r.width ?? 0,
+      height: r.height ?? 0,
+    }));
+  }
+
+  /** An app with its uploaded pictures (what the page shows). */
+  private async full(a: Lean): Promise<AppDto> {
+    return { ...this.dto(a), assets: await this.assetsOf(a._id) };
+  }
+
+  /**
+   * A picture for the app ("use this photo in the hero"). The page shrinks big photos first; here
+   * the bytes must really be a PNG, JPEG, WebP or GIF, and an app holds a limited number.
+   */
+  async addAsset(
+    actor: AppActor,
+    id: string,
+    input: { name: string; data: string; width?: number; height?: number },
+  ): Promise<AssetInfo> {
+    const a = await this.find(actor, id);
+    const bytes = Buffer.from(input.data, 'base64');
+    const type = sniffImage(bytes);
+    if (!type)
+      throw new AppError(
+        'validation_failed',
+        'That file isn’t a picture Jack can use. Try a PNG, JPG, WebP or GIF.',
+        HttpStatus.UNPROCESSABLE_ENTITY,
+      );
+    if (bytes.length > ASSET_MAX_BYTES)
+      throw new AppError(
+        'validation_failed',
+        `That picture is too big (${(bytes.length / 1024 / 1024).toFixed(1)} MB). Pictures can be up to 3 MB.`,
+        HttpStatus.UNPROCESSABLE_ENTITY,
+      );
+    const have = await this.assetsOf(a._id);
+    if (
+      have.length >= ASSET_MAX_COUNT ||
+      have.reduce((n, x) => n + x.size, 0) + bytes.length > ASSET_MAX_TOTAL
+    )
+      throw new AppError(
+        'conflict',
+        `This project already has ${have.length} pictures, the most it can hold.`,
+        HttpStatus.CONFLICT,
+      );
+    const dim = (n?: number) => (Number.isFinite(n) ? Math.max(0, Math.min(20_000, Math.round(n!))) : 0);
+    const info: AssetInfo = {
+      path: assetPath(input.name, type),
+      name: input.name.slice(0, 120) || 'picture',
+      type,
+      size: bytes.length,
+      width: dim(input.width),
+      height: dim(input.height),
+    };
+    await this.assets.create({ ...info, appId: a._id, workspaceId: a.workspaceId, data: bytes });
+    return info;
+  }
+
+  /** A picture's bytes, for the app's owner (the page's preview). */
+  async assetFile(actor: AppActor, id: string, path: string): Promise<{ type: string; data: Buffer }> {
+    const a = await this.find(actor, id);
+    const row = await this.assets.findOne({ appId: a._id, path }).lean<{ type: string; data: unknown }>();
+    if (!row) throw new AppError('not_found', 'No such picture.', HttpStatus.NOT_FOUND);
+    return { type: row.type, data: bytesOf(row.data) };
+  }
+
+  private dto(a: Lean): Omit<AppDto, 'assets'> {
     return {
       ...this.summary(a),
       files: a.files.map((f) => ({ path: f.path, content: f.content })),
       steps: a.steps.map((s) => ({
         request: s.request,
+        images: s.images ?? [],
         note: s.note,
         changed: s.changed,
         removed: s.removed,
@@ -193,11 +285,11 @@ export class AppsService {
       name: name.trim(),
       kind,
     });
-    return this.dto(doc.toObject() as unknown as Lean);
+    return this.full(doc.toObject() as unknown as Lean);
   }
 
   async detail(actor: AppActor, id: string): Promise<AppDto> {
-    return this.dto(await this.find(actor, id));
+    return this.full(await this.find(actor, id));
   }
 
   async remove(actor: AppActor, id: string): Promise<void> {
@@ -346,11 +438,21 @@ export class AppsService {
     rest: string,
     /** The visitor asked for the phone app itself, not its frame (see phoneFramePage). */
     inApp = true,
-  ): Promise<{ body: string; type: string; frame?: true } | { missing: 'site' | 'file' }> {
+  ): Promise<
+    { body: string | Buffer; type: string; frame?: true; asset?: true } | { missing: 'site' | 'file' }
+  > {
     const a = await this.apps
       .findOne({ publishedOwner: handle, publishedSlug: slug, deletedAt: null })
       .lean<Lean>();
     if (!a?.live) return { missing: 'site' };
+    // A picture the person uploaded (they never change, so they can be cached).
+    const want = rest.replace(/^\/+/, '');
+    if (isAssetPath(want)) {
+      const pic = await this.assets
+        .findOne({ appId: a._id, path: want })
+        .lean<{ type: string; data: unknown }>();
+      if (pic) return { body: bytesOf(pic.data), type: pic.type, asset: true };
+    }
     const file = resolveFile(a.live.files, rest);
     if (!file) return { missing: 'file' };
     // A phone app's front door, opened on a computer: show it in a phone-sized frame.
@@ -375,6 +477,7 @@ export class AppsService {
   ): Promise<PlanResultDto> {
     const a = await this.find(actor, id);
     this.assertNotBuilding(a);
+    const pics = await this.assetsOf(a._id);
     const result = await this.gateway.object({
       workspaceId: actor.workspaceId,
       userId: actor.userId,
@@ -385,7 +488,14 @@ export class AppsService {
       messages: [
         {
           role: 'user',
-          content: planPrompt(a.kind === 'mobile' ? 'mobile' : 'website', input.request, a.brief),
+          content: planPrompt(
+            a.kind === 'mobile' ? 'mobile' : 'website',
+            // Pictures already uploaded (for example with the first idea): the plan says where they go.
+            pics.length
+              ? `${input.request}\n\nThe person also uploaded ${pics.length === 1 ? 'a picture' : `${pics.length} pictures`} to use: ${pics.map((x) => `"${x.name}"`).join(', ')}. Say in the plan where each goes (for example "Your photo in the hero").`
+              : input.request,
+            a.brief,
+          ),
         },
       ],
       schema: planOutputSchema,
@@ -445,7 +555,15 @@ export class AppsService {
         'This app has no files yet. Ask Jack to build something first.',
         HttpStatus.CONFLICT,
       );
-    return { name: a.name, data: zipApp(a.name, a.files) };
+    const pics = await this.assets.find({ appId: a._id }).lean<Array<{ path: string; data: unknown }>>();
+    return {
+      name: a.name,
+      data: zipApp(
+        a.name,
+        a.files,
+        pics.map((p) => ({ path: p.path, data: bytesOf(p.data) })),
+      ),
+    };
   }
 
   async stop(actor: AppActor, id: string): Promise<{ stopped: boolean }> {
@@ -494,7 +612,7 @@ export class AppsService {
   async *build(
     actor: AppActor,
     app: Lean,
-    input: { request?: string; model?: string; resume?: boolean },
+    input: { request?: string; model?: string; resume?: boolean; images?: string[] },
     signal: AbortSignal,
     requestId?: string,
   ): AsyncGenerator<SseEvent> {
@@ -503,6 +621,19 @@ export class AppsService {
     const resuming = !!input.resume && !!app.pending;
     const request = resuming ? app.pending!.request : (input.request ?? '').trim();
     const fresh = app.files.length === 0;
+    // Pictures the person uploaded: all of them are listed for the builder; the ones attached to this
+    // request (or, on a first build, all of them) are also shown to it, so it can see what they are.
+    const pics = await this.assetsOf(id);
+    const attached = (input.images ?? []).filter((p) => pics.some((x) => x.path === p));
+    const shown = (fresh && !resuming ? pics.map((x) => x.path) : attached).slice(0, ASSETS_SHOWN);
+    const picsText = assetsText(pics, shown);
+    const shownData = shown.length
+      ? await this.assets
+          .find({ appId: id, path: { $in: shown } })
+          .lean<Array<{ path: string; type: string; data: unknown }>>()
+      : [];
+    const isPicture = (path: string) => pics.some((x) => x.path === path);
+    let first = true;
     /** The step about to run: what to ask again, and what's left, if credits run out before it. */
     let stage: { request: string; what: string[] } = resuming
       ? { request: app.pending!.request, what: app.pending!.what }
@@ -570,6 +701,8 @@ export class AppsService {
           live.path = null;
           live.text = '';
           yield { event: 'file-edit', data: { path: e.path } };
+        } else if (e.type === 'edit' && isPicture(e.path)) {
+          yield { event: 'file-skipped', data: { path: e.path, reason: PICTURE_KEPT } };
         } else if (e.type === 'edit') {
           const before = files.find((f) => f.path === e.path)?.content;
           const content = before === undefined ? null : applyEdits(before, e.edits);
@@ -588,6 +721,10 @@ export class AppsService {
           savedAt = Date.now();
           await this.apps.updateOne({ _id: id }, { $set: { files, progress: { ...live, at: new Date() } } });
           yield { event: 'file-end', data: { path: e.path, content: text } };
+        } else if (e.type === 'file-end' && isPicture(e.path)) {
+          live.path = null;
+          live.text = '';
+          yield { event: 'file-skipped', data: { path: e.path, reason: PICTURE_KEPT } };
         } else if (e.type === 'file-end') {
           const content = e.content.replace(/\n$/, '') + '\n';
           const before = files.find((f) => f.path === e.path)?.content;
@@ -628,8 +765,11 @@ export class AppsService {
       expectedOut: number,
     ): AsyncGenerator<SseEvent> {
       const parser = new BuildParser();
-      const prompt = buildPrompt(files, request, app.brief, seed);
-      const read = tokensOf(prompt.length + (systemFor(app.kind)?.length ?? 0));
+      const prompt = buildPrompt(files, request, app.brief, seed, picsText);
+      // Pictures go with the first pass only (later passes still see them listed by path).
+      const look = first ? shownData : [];
+      first = false;
+      const read = tokensOf(prompt.length + (systemFor(app.kind)?.length ?? 0)) + IMAGE_TOKENS * look.length;
       finished = false;
       const started = Date.now();
       let model = '';
@@ -641,7 +781,21 @@ export class AppsService {
         tool: 'apps',
         model: input.model ?? BUILDER,
         system: systemFor(app.kind),
-        messages: [{ role: 'user', content: prompt }],
+        messages: [
+          {
+            role: 'user',
+            content: look.length
+              ? [
+                  { type: 'text' as const, text: prompt },
+                  ...look.map((x) => ({
+                    type: 'image' as const,
+                    image: new Uint8Array(bytesOf(x.data)),
+                    mediaType: x.type,
+                  })),
+                ]
+              : prompt,
+          },
+        ],
         key: `app:${id.toHexString()}:${new Types.ObjectId().toHexString()}`,
         ref: { kind: 'app', id: id.toHexString() },
         requestId,
@@ -807,6 +961,7 @@ export class AppsService {
       changed.length || removed.length
         ? {
             request: resuming ? 'Finish building' : request,
+            ...(attached.length ? { images: attached } : {}),
             note: notes.join('').trim().slice(0, 600),
             changed,
             removed,
@@ -858,13 +1013,19 @@ export class AppsService {
       .lean<Lean>();
     if (!saved) return;
     yield error
-      ? { event: 'error', data: { ...error, ...(short ? { credits: short } : {}), app: this.dto(saved) } }
-      : { event: 'done', data: { app: this.dto(saved) } };
+      ? {
+          event: 'error',
+          data: { ...error, ...(short ? { credits: short } : {}), app: await this.full(saved) },
+        }
+      : { event: 'done', data: { app: await this.full(saved) } };
   }
 }
 
 /** A build gives up on a model that sends nothing for this long (MODEL_IDLE_MS still wins if shorter). */
 const BUILD_IDLE_MS = 60_000;
+
+/** What the page says when the AI tried to write over a picture the person uploaded. */
+const PICTURE_KEPT = 'That’s a picture you uploaded, so it was kept as it is.';
 
 /** How often a running build's progress is saved for the page to check in on. */
 const PROGRESS_EVERY_MS = 1500;

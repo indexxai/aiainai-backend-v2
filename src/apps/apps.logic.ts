@@ -254,6 +254,7 @@ Front end (shown to the person as a live preview):
 - index.html is the entry. Link other files with relative paths (style.css, app.js, ...).
 - Responsive: works from a 360px phone to a wide desktop.
 - Write real working code, never placeholders or "TODO".
+- Pictures the person uploaded are listed with their paths under images/: use them where they ask (and where they clearly fit), never as a background behind text without a dark overlay, and never write, rename or remove them.
 
 Back end (only when the app needs to store shared data, accounts or server logic; not shown in the preview, delivered in the zip):
 - Put every back-end file under backend/. Use Node.js with Express and a real database: SQLite via better-sqlite3 by default, with real tables created on start. Include backend/package.json (with a "start" script), backend/server.js, backend/README.md (install, run, endpoints), and backend/env.example (never real secrets; the file name has no leading dot).
@@ -272,6 +273,7 @@ Mobile front end (shown to the person inside a phone frame as a live, clickable 
 - Touch first: tap targets at least 44px, inputs 16px or larger so phones do not zoom, no hover-only actions, momentum scrolling, respect the safe areas with env(safe-area-inset-*).
 - Include a splash or welcome screen when it fits the idea, and make every tab and button lead somewhere real. Keep data in api.js, which uses localStorage with the same function names a real server would have.
 - Write real working code, never placeholders or "TODO".
+- Pictures the person uploaded are listed with their paths under images/: use them where they ask (and where they clearly fit), and never write, rename or remove them.
 - README.md must explain in plain words how to open the prototype and how to turn it into real iPhone and Android apps (for example with Capacitor: npm install, npx cap add ios / android, npx cap open).
 
 Back end (only when the app needs shared data, accounts or server logic; not shown in the preview, delivered in the zip):
@@ -286,7 +288,14 @@ export function systemFor(kind: 'website' | 'mobile' | undefined): string {
 }
 
 /** The user's turn: the approved plan, the current files (so edits build on them) and the request. */
-export function buildPrompt(files: AppFile[], request: string, brief?: Brief | null, seed?: string): string {
+export function buildPrompt(
+  files: AppFile[],
+  request: string,
+  brief?: Brief | null,
+  seed?: string,
+  /** Pictures the person uploaded, written as assetsText() (empty when there are none). */
+  pictures = '',
+): string {
   const knowhow = brief?.type
     ? `What a ${brief.type} needs (use this knowledge):\n${playbookText(brief.type)}\n\n`
     : '';
@@ -306,7 +315,7 @@ export function buildPrompt(files: AppFile[], request: string, brief?: Brief | n
   const current = files.length
     ? `Current files:\n\n${files.map((f) => `<<<FILE ${f.path}>>>\n${f.content}\n<<<END>>>`).join('\n')}\n\n`
     : 'There are no files yet.\n\n';
-  return `${plan}${knowhow}${fresh}${problems}${current}Request: ${request}`;
+  return `${plan}${knowhow}${fresh}${problems}${pictures}${current}Request: ${request}`;
 }
 
 /** The page title of index.html (what the person would call the site), or null. */
@@ -334,10 +343,16 @@ export function slug(name: string): string {
 }
 
 /** The whole project as one .zip, everything inside one folder. */
-export function zipApp(name: string, files: AppFile[]): Uint8Array {
+export function zipApp(
+  name: string,
+  files: AppFile[],
+  /** Pictures the person uploaded, stored as they are (already compressed). */
+  pictures: Array<{ path: string; data: Uint8Array }> = [],
+): Uint8Array {
   const dir = slug(name);
-  const entries: Record<string, Uint8Array> = {};
+  const entries: Record<string, Uint8Array | [Uint8Array, { level: 0 }]> = {};
   for (const f of files) entries[`${dir}/${f.path}`] = strToU8(f.content);
+  for (const p of pictures) entries[`${dir}/${p.path}`] = [p.data, { level: 0 }];
   return zipSync(entries, { level: 6 });
 }
 

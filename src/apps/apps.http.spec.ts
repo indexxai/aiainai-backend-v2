@@ -519,6 +519,98 @@ describe('apps over HTTP', () => {
     );
   });
 
+  it('takes pictures the person uploads, shows them to the builder, and serves them online and in the zip', async () => {
+    const id = (await send(a, 'post', '/apps', { name: 'Crumb' }).expect(200)).body.id as string;
+    // A real (tiny) PNG; its bytes say what it is, whatever its name.
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    const up = await send(a, 'post', `/apps/${id}/assets`, {
+      name: 'Shop Front.JPG',
+      data: png.toString('base64'),
+      width: 1600,
+      height: 900,
+    }).expect(200);
+    expect(up.body).toMatchObject({ name: 'Shop Front.JPG', type: 'image/png', width: 1600, height: 900 });
+    const path = up.body.path as string;
+    expect(path).toMatch(/^images\/shop-front-[a-f0-9]{4}\.png$/);
+    // Not a picture, or someone else's app: refused.
+    await send(a, 'post', `/apps/${id}/assets`, {
+      name: 'x.png',
+      data: Buffer.from('<script>alert(1)</script>').toString('base64'),
+    }).expect(422);
+    await send(b, 'post', `/apps/${id}/assets`, { name: 'x.png', data: png.toString('base64') }).expect(404);
+    const pic = await get(a, `/apps/${id}/assets/${path.slice('images/'.length)}`).expect(200);
+    expect(pic.headers['content-type']).toBe('image/png');
+    await get(b, `/apps/${id}/assets/${path.slice('images/'.length)}`).expect(404);
+
+    answer = `Built.\n<<<FILE index.html>>>\n<head></head><h1>Crumb</h1><img src="${path}" alt="The shop">\n<<<END>>>\n<<<FILE ${path}>>>\nnot a picture\n<<<END>>>\n`;
+    const text = (await build(a, id, 'a bakery site')).body as string;
+    // The builder saw the picture (a first build is shown all of them) and its path in the prompt…
+    const req = seen.at(-1)!.messages[0]!.content as Array<{
+      type: string;
+      text?: string;
+      mediaType?: string;
+    }>;
+    expect(req.map((p) => p.type)).toEqual(['text', 'image']);
+    expect(req[0]!.text).toContain(`- ${path}: "Shop Front.JPG", 1600×900`);
+    expect(req[1]!.mediaType).toBe('image/png');
+    // …and couldn't write over it.
+    expect(text).toContain('event: file-skipped');
+    const one = (await get(a, `/apps/${id}`).expect(200)).body;
+    expect(one.files.map((f: { path: string }) => f.path)).toEqual(['index.html']);
+    expect(one.assets).toEqual([expect.objectContaining({ path, name: 'Shop Front.JPG' })]);
+
+    // A change with the picture attached: shown again, and kept on the step.
+    answer =
+      'Using it.\n<<<EDIT index.html>>>\n<<<FIND>>>\n<h1>Crumb</h1>\n<<<REPLACE>>>\n<h1>Crumb &amp; Co</h1>\n<<<END>>>\n';
+    await api()
+      .post(`/api/apps/${id}/build`)
+      .set(origin)
+      .set('cookie', a)
+      .send({ request: 'use my photo in the hero', images: [path] })
+      .expect(200);
+    const again = seen.at(-1)!.messages[0]!.content as Array<{ type: string; text?: string }>;
+    expect(again.map((p) => p.type)).toEqual(['text', 'image']);
+    expect(again[0]!.text).toContain(`Attached to this request (shown below): ${path}`);
+    const two = (await get(a, `/apps/${id}`).expect(200)).body;
+    expect(two.steps.at(-1)).toMatchObject({ request: 'use my photo in the hero', images: [path] });
+    // A change without pictures doesn't send them again.
+    answer =
+      'Done.\n<<<EDIT index.html>>>\n<<<FIND>>>\n<h1>Crumb &amp; Co</h1>\n<<<REPLACE>>>\n<h1>Crumb and Co</h1>\n<<<END>>>\n';
+    await build(a, id, 'say and').expect(200);
+    expect(typeof seen.at(-1)!.messages[0]!.content).toBe('string');
+
+    // Online and in the zip.
+    const live = (await send(a, 'post', `/apps/${id}/publish`).expect(200)).body.live as {
+      handle: string;
+      slug: string;
+    };
+    const bytes = (res: NodeJS.ReadableStream, cb: (e: Error | null, b: Buffer) => void) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (c: Buffer) => chunks.push(c));
+      res.on('end', () => cb(null, Buffer.concat(chunks)));
+    };
+    const served = await api()
+      .get(`/api/sites/${live.handle}/${live.slug}/${path}`)
+      .buffer(true)
+      .parse(bytes)
+      .expect(200);
+    expect(served.headers['content-type']).toBe('image/png');
+    expect((served.body as Buffer).equals(png)).toBe(true);
+    const zip = await get(a, `/apps/${id}/zip`)
+      .buffer(true)
+      .parse((res, cb) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c: Buffer) => chunks.push(c));
+        res.on('end', () => cb(null, Buffer.concat(chunks)));
+      })
+      .expect(200);
+    const names = Object.keys(unzipSync(new Uint8Array(zip.body as Buffer)));
+    expect(names).toContainEqual(expect.stringMatching(new RegExp(`/${path.replace(/[.]/g, '\\.')}$`)));
+  });
+
   it('refuses to put an app online when it has no page', async () => {
     const id = (await send(a, 'post', '/apps', { name: 'Only code' }).expect(200)).body.id as string;
     answer = 'x\n<<<FILE app.js>>>\nlet a=1\n<<<END>>>\n';

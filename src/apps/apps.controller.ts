@@ -21,6 +21,8 @@ import { briefSchema } from './apps.brief.js';
 import { WorkspacesService } from '../workspaces/workspaces.service.js';
 import {
   AddressDto,
+  AddAppAssetDto,
+  AppAssetDto,
   AppBuildStateDto,
   AppDto,
   AppEstimateDto,
@@ -44,9 +46,22 @@ const buildInput = z
     request: z.string().trim().min(1, 'Say what to build').max(4000).optional(),
     resume: z.boolean().optional(),
     model: z.string().trim().min(1).max(64).optional(),
+    images: z
+      .array(z.string().regex(/^images\/[a-z0-9-]+\.(?:png|jpg|webp|gif)$/))
+      .max(10)
+      .optional(),
   })
   .strict()
   .refine((v) => v.resume || v.request, { message: 'Say what to build', path: ['request'] });
+const assetInput = z
+  .object({
+    name: z.string().trim().min(1).max(120),
+    // base64 of at most 3 MB
+    data: z.string().min(16).max(4_200_000),
+    width: z.number().int().min(0).max(20_000).optional(),
+    height: z.number().int().min(0).max(20_000).optional(),
+  })
+  .strict();
 const planInput = z
   .object({
     request: z.string().trim().min(1, 'Say what you want').max(4000),
@@ -229,6 +244,38 @@ export class AppsController {
     await sendSse(req, res, runKey.app(id), (signal) =>
       this.apps.build(actor, app, input, signal, requestId),
     );
+  }
+
+  @Post(':id/assets')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Upload a picture for the app (PNG, JPEG, WebP or GIF, up to 3 MB)',
+    description:
+      'It goes into the project under images/ and is never changed. Mention its path in `images` when ' +
+      'asking Jack to build or change, so Jack sees it and uses it ("use this photo in the hero").',
+  })
+  @ApiBody({ type: AddAppAssetDto })
+  @ApiOkResponse({ type: AppAssetDto })
+  async addAsset(@CurrentUser() user: SessionUser, @Param('id') id: string, @Body() body: unknown) {
+    return this.apps.addAsset(await this.actor(user), id, parseInput(assetInput, body ?? {}));
+  }
+
+  @Get(':id/assets/*path')
+  @ApiOperation({ summary: 'A picture uploaded for the app (for its owner’s preview)' })
+  @ApiProduces('image/png', 'image/jpeg', 'image/webp', 'image/gif')
+  @ApiOkResponse({ description: 'The picture' })
+  async asset(
+    @CurrentUser() user: SessionUser,
+    @Param('id') id: string,
+    @Param('path') path: string | string[],
+    @Res() res: Response,
+  ): Promise<void> {
+    const want = `images/${(Array.isArray(path) ? path.join('/') : path).replace(/^images\//, '')}`;
+    const pic = await this.apps.assetFile(await this.actor(user), id, want);
+    res.setHeader('Content-Type', pic.type);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
+    res.send(pic.data);
   }
 
   @Get(':id/estimate')

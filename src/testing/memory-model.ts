@@ -207,6 +207,7 @@ function project(doc: Doc, projection?: Doc): Doc {
 function clone(v: any): any {
   if (v instanceof Types.ObjectId || v === null || typeof v !== 'object') return v;
   if (v instanceof Date) return new Date(v.getTime());
+  if (v instanceof Uint8Array) return Buffer.from(v);
   if (Array.isArray(v)) return v.map(clone);
   return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clone(x)]));
 }
