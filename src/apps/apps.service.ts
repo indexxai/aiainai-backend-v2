@@ -871,7 +871,8 @@ export class AppsService {
       // out), it gets one more go with the exact list, so the person never has to ask twice.
       // Only on the first build from the plan: a later chat change may add or remove pages on purpose.
       const pages = app.kind === 'mobile' || !fresh ? [] : (app.brief?.pages.map((p) => p.name) ?? []);
-      const gap = finished && pages.length ? planFidelity(files, pages) : null;
+      const blocks = (app.brief?.sections ?? []).flatMap((x) => x.blocks);
+      const gap = finished && pages.length ? planFidelity(files, pages, blocks) : null;
       const pageFix =
         gap && (gap.extra.length || gap.missing.length)
           ? [

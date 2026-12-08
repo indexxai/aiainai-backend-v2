@@ -106,6 +106,33 @@ describe('planFidelity', () => {
       missing: ['about'],
     });
   });
+
+  it('leaves a one-page site alone: its menu jumps to parts of the page', () => {
+    const files = [
+      {
+        path: 'index.html',
+        content:
+          '<nav><a href="#services">Services</a><a href="#prices">Prices</a><a href="#hours">Opening hours</a><a href="#find">Find us</a></nav>',
+      },
+    ];
+    expect(planFidelity(files, ['Home'])).toEqual({ extra: [], missing: [] });
+  });
+
+  it('does not count a link to a planned block as an extra page', () => {
+    const files = [
+      {
+        path: 'index.html',
+        content:
+          '<nav><a href="#menu">Menu</a><a href="#prices">Prices</a><a href="#gallery">Galleries</a><a href="#contact">Contact</a></nav>',
+      },
+    ];
+    const blocks = ['Hero with order button', 'Price list: each cake and its price', 'Gallery of cakes'];
+    expect(planFidelity(files, ['Home', 'Menu', 'Contact'], blocks)).toEqual({ extra: [], missing: [] });
+    expect(planFidelity(files, ['Home', 'Menu', 'Contact'])).toEqual({
+      extra: ['prices', 'galleries'],
+      missing: [],
+    });
+  });
 });
 
 const edit = (first: ReturnType<typeof build>, request: string) => {
