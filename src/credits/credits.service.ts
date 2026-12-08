@@ -1,4 +1,4 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { Types, type ClientSession, type Connection, type Model } from 'mongoose';
 import { AppError } from '../common/api-error.js';
@@ -34,12 +34,30 @@ export interface SettleResult {
  * - Every operation takes an idempotency key; repeating it never moves credits twice.
  */
 @Injectable()
-export class CreditsService {
+export class CreditsService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(CreditsService.name);
+  private sweeper?: ReturnType<typeof setInterval>;
+
   constructor(
     @InjectConnection() private readonly connection: Connection,
     @InjectModel(CreditAccount.name) private readonly accounts: Model<CreditAccount>,
     @InjectModel(CreditEntry.name) private readonly entries: Model<CreditEntry>,
   ) {}
+
+  onModuleInit() {
+    const sweep = () =>
+      void this.releaseStaleHolds({ olderThanMs: STALE_HOLD_MS })
+        .then((n) => n && this.logger.warn({ released: n }, 'Gave back credit holds that were never settled'))
+        .catch((err) => this.logger.error({ err }, 'Giving back stale credit holds failed'));
+    this.sweeper = setInterval(sweep, STALE_HOLD_SWEEP_MS);
+    this.sweeper.unref?.();
+    // Once soon after start as well, so a deploy clears what an earlier version left behind.
+    setTimeout(sweep, 60_000).unref?.();
+  }
+
+  onModuleDestroy() {
+    clearInterval(this.sweeper);
+  }
 
   async balance(workspaceId: Id): Promise<Balances & { spendable: number }> {
     const acc = await this.accounts.findOne({ workspaceId: oid(workspaceId) }).lean();
@@ -158,10 +176,13 @@ export class CreditsService {
   }): Promise<SettleResult> {
     assertCredits(input.actual);
     const ws = oid(input.workspaceId);
-    const key = `settle:${input.holdId}`;
+    // One key per kind of row: the ledger allows one row per key and bucket, and a settle that
+    // charges part of a hold and returns the rest writes a charge and a release in the same bucket.
+    const key = settleKey(input.holdId);
+    const keys = [key, `${key}:release`, `${key}:extra`];
     return this.tx(async (session) => {
       const done = await this.entries
-        .find({ workspaceId: ws, idempotencyKey: key }, null, { session })
+        .find({ workspaceId: ws, idempotencyKey: { $in: keys } }, null, { session })
         .lean();
       if (done.length) return summarize(done);
 
@@ -177,18 +198,20 @@ export class CreditsService {
       const inc: Record<string, number> = { held: -reserved };
       for (const r of release) inc[r.bucket] = (inc[r.bucket] ?? 0) + r.amount;
 
-      const rows: Array<Pick<CreditEntry, 'type' | 'bucket' | 'amount' | 'heldDelta'>> = [
+      const rows: Array<Pick<CreditEntry, 'type' | 'bucket' | 'amount' | 'heldDelta' | 'idempotencyKey'>> = [
         ...charge.map((c) => ({
           type: 'charge' as const,
           bucket: c.bucket,
           amount: 0,
           heldDelta: -c.amount,
+          idempotencyKey: key,
         })),
         ...release.map((r) => ({
           type: 'release' as const,
           bucket: r.bucket,
           amount: r.amount,
           heldDelta: -r.amount,
+          idempotencyKey: `${key}:release`,
         })),
       ];
 
@@ -203,7 +226,13 @@ export class CreditsService {
         shortfall = extra - coverable;
         for (const a of allocate(coverable, free) ?? []) {
           inc[a.bucket] = (inc[a.bucket] ?? 0) - a.amount;
-          rows.push({ type: 'charge', bucket: a.bucket, amount: -a.amount, heldDelta: 0 });
+          rows.push({
+            type: 'charge',
+            bucket: a.bucket,
+            amount: -a.amount,
+            heldDelta: 0,
+            idempotencyKey: `${key}:extra`,
+          });
         }
       }
 
@@ -214,7 +243,6 @@ export class CreditsService {
           ...r,
           workspaceId: ws,
           holdId: input.holdId,
-          idempotencyKey: key,
           reason: shortfall ? `${input.reason} (shortfall ${shortfall})` : input.reason,
           ref: input.ref,
         })) as CreditEntry[],
@@ -226,6 +254,63 @@ export class CreditsService {
   /** The work failed or was cancelled before any cost: return the whole hold. */
   release(input: { workspaceId: Id; holdId: string; reason: string; ref?: Ref }): Promise<SettleResult> {
     return this.settle({ ...input, actual: 0 });
+  }
+
+  /**
+   * Holds that were never settled (the server stopped mid-call, or settling failed) are given
+   * back once they are older than any piece of work can run, so credits are never stuck "held".
+   * Returns how many holds were given back.
+   */
+  async releaseStaleHolds(input: { olderThanMs: number; now?: Date; limit?: number }): Promise<number> {
+    const now = input.now ?? new Date();
+    const before = new Date(now.getTime() - input.olderThanMs);
+    const since = new Date(before.getTime() - STALE_HOLD_LOOKBACK_MS);
+    const holds = await this.entries
+      .aggregate<{ _id: { ws: Types.ObjectId; holdId: string }; reason?: string; ref?: Ref }>([
+        { $match: { type: 'hold', createdAt: { $lt: before, $gte: since } } },
+        {
+          $group: {
+            _id: { ws: '$workspaceId', holdId: '$holdId' },
+            reason: { $first: '$reason' },
+            ref: { $first: '$ref' },
+          },
+        },
+        {
+          $lookup: {
+            from: this.entries.collection.collectionName,
+            let: { ws: '$_id.ws', holdId: '$_id.holdId' },
+            pipeline: [
+              {
+                $match: {
+                  $expr: {
+                    $and: [
+                      { $eq: ['$workspaceId', '$$ws'] },
+                      { $eq: ['$holdId', '$$holdId'] },
+                      { $ne: ['$type', 'hold'] },
+                    ],
+                  },
+                },
+              },
+              { $limit: 1 },
+            ],
+            as: 'settled',
+          },
+        },
+        { $match: { settled: { $size: 0 } } },
+        { $limit: input.limit ?? 500 },
+      ])
+      .exec();
+    let released = 0;
+    for (const h of holds) {
+      await this.release({
+        workspaceId: h._id.ws,
+        holdId: h._id.holdId,
+        reason: `Returned: ${h.reason ?? 'unfinished work'} was never settled`,
+        ref: h.ref,
+      });
+      released++;
+    }
+    return released;
   }
 
   /** At the end of a plan period, unused plan credits expire (top-up credits never do). */
@@ -332,6 +417,13 @@ export class CreditsService {
     }
   }
 }
+
+/** No piece of paid work (a build pass, a browser task, an image batch) runs anywhere near this long. */
+const STALE_HOLD_MS = 6 * 60 * 60 * 1000;
+const STALE_HOLD_SWEEP_MS = 30 * 60 * 1000;
+const settleKey = (holdId: string) => `settle:${holdId}`;
+/** Holds older than this many days are left as they are (the sweep only looks back so far). */
+const STALE_HOLD_LOOKBACK_MS = 30 * 24 * 60 * 60 * 1000;
 
 function summarize(rows: Array<Pick<CreditEntry, 'type' | 'amount' | 'heldDelta'>>): SettleResult {
   let charged = 0;

@@ -587,15 +587,14 @@ describe('apps over HTTP', () => {
       handle: string;
       slug: string;
     };
-    const bytes = (res: NodeJS.ReadableStream, cb: (e: Error | null, b: Buffer) => void) => {
-      const chunks: Buffer[] = [];
-      res.on('data', (c: Buffer) => chunks.push(c));
-      res.on('end', () => cb(null, Buffer.concat(chunks)));
-    };
     const served = await api()
       .get(`/api/sites/${live.handle}/${live.slug}/${path}`)
       .buffer(true)
-      .parse(bytes)
+      .parse((res, cb) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c: Buffer) => chunks.push(c));
+        res.on('end', () => cb(null, Buffer.concat(chunks)));
+      })
       .expect(200);
     expect(served.headers['content-type']).toBe('image/png');
     expect((served.body as Buffer).equals(png)).toBe(true);

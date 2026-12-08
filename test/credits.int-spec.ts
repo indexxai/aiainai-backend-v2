@@ -115,4 +115,49 @@ describeDb('CreditsService (real MongoDB)', () => {
     expect(plan.held).toBe(bal.held);
     expect(bal).toMatchObject({ plan: 11, held: 0 });
   });
+
+  it('charges part of a hold and returns the rest from the same bucket (a build that wrote less than expected)', async () => {
+    const ws = newWs();
+    await credits.grant({ workspaceId: ws, bucket: 'plan', amount: 95, key: 'g', reason: 'test' });
+    const h = await credits.hold({ workspaceId: ws, amount: 8, key: 'h', reason: 'Claude Sonnet · apps' });
+    const res = await credits.settle({ workspaceId: ws, holdId: h.holdId, actual: 5, reason: 'x' });
+    expect(res).toMatchObject({ charged: 5, released: 3 });
+    expect(await credits.balance(ws)).toMatchObject({ plan: 90, held: 0 });
+    // Retrying is a no-op that reports the same result.
+    expect(await credits.settle({ workspaceId: ws, holdId: h.holdId, actual: 5, reason: 'x' })).toMatchObject(
+      {
+        charged: 5,
+        released: 3,
+      },
+    );
+    expect(await credits.balance(ws)).toMatchObject({ plan: 90, held: 0 });
+  });
+
+  it('gives back holds that were never settled, and only those', async () => {
+    const ws = newWs();
+    await credits.grant({ workspaceId: ws, bucket: 'plan', amount: 50, key: 'g', reason: 'test' });
+    const stuck = await credits.hold({
+      workspaceId: ws,
+      amount: 8,
+      key: 'stuck',
+      reason: 'Claude Sonnet · apps',
+    });
+    const done = await credits.hold({ workspaceId: ws, amount: 4, key: 'done', reason: 'x' });
+    await credits.settle({ workspaceId: ws, holdId: done.holdId, actual: 4, reason: 'x' });
+    const fresh = await credits.hold({ workspaceId: ws, amount: 2, key: 'fresh', reason: 'x' });
+    // The first two holds are made to look seven hours old.
+    await conn
+      .collection('credit_entries')
+      .updateMany(
+        { workspaceId: ws, holdId: { $in: [stuck.holdId, done.holdId] } },
+        { $set: { createdAt: new Date(Date.now() - 7 * 3600_000) } },
+      );
+    expect(await credits.balance(ws)).toMatchObject({ plan: 36, held: 10 });
+    expect(await credits.releaseStaleHolds({ olderThanMs: 6 * 3600_000 })).toBeGreaterThanOrEqual(1);
+    expect(await credits.balance(ws)).toMatchObject({ plan: 44, held: 2 });
+    // Running again changes nothing; the fresh hold can still be settled normally.
+    await credits.releaseStaleHolds({ olderThanMs: 6 * 3600_000 });
+    await credits.settle({ workspaceId: ws, holdId: fresh.holdId, actual: 1, reason: 'x' });
+    expect(await credits.balance(ws)).toMatchObject({ plan: 45, held: 0 });
+  });
 });
