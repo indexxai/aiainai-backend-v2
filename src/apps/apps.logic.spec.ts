@@ -1,6 +1,9 @@
 import { unzipSync, strFromU8 } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import {
+  applyEdits,
+  autoFix,
+  parseEdits,
   BUILD_SYSTEM,
   BUILD_SYSTEM_MOBILE,
   BuildParser,
@@ -74,6 +77,75 @@ describe('BuildParser', () => {
   it('skips files with unsafe paths', () => {
     const ev = run(['<<<FILE ../evil.sh>>>\nrm -rf\n<<<END>>>\n<<<FILE ok.txt>>>\nfine\n<<<END>>>\n']);
     expect(ends(ev).map((e) => (e as { path: string }).path)).toEqual(['ok.txt']);
+  });
+});
+
+describe('edits (only the changed parts)', () => {
+  const page =
+    '<header>\n  <h1>Crumb &amp; Co</h1>\n</header>\n<main>\n  <p>Open 8 to 6</p>\n</main>\n<footer>© 2024</footer>\n';
+
+  it('reads EDIT blocks while streaming and applies them whole', () => {
+    const p = new BuildParser();
+    const answer =
+      'Changing the hours.\n<<<EDIT index.html>>>\n<<<FIND>>>\n  <p>Open 8 to 6</p>\n<<<REPLACE>>>\n  <p>Open 7 to 7</p>\n<<<FIND>>>\n<footer>© 2024</footer>\n<<<REPLACE>>>\n<footer>© 2026</footer>\n<<<END>>>\n<<<FILE app.js>>>\nlet x = 1;\n<<<END>>>\n';
+    const events = [];
+    for (let i = 0; i < answer.length; i += 5) events.push(...p.push(answer.slice(i, i + 5)));
+    events.push(...p.finish());
+    const kinds = events.map((e) => e.type).filter((t) => t !== 'file-delta');
+    expect(kinds.filter((t, i) => t !== kinds[i - 1])).toEqual([
+      'note',
+      'edit-start',
+      'edit',
+      'file-start',
+      'file-end',
+    ]);
+    const edit = events.find((e) => e.type === 'edit')!;
+    expect(edit).toMatchObject({ path: 'index.html' });
+    const next = applyEdits(page, (edit as { edits: { find: string; replace: string }[] }).edits);
+    expect(next).toContain('<p>Open 7 to 7</p>');
+    expect(next).toContain('© 2026');
+    expect(next).toContain('<h1>Crumb &amp; Co</h1>');
+  });
+
+  it('places a FIND that differs only in indentation, and refuses one that is missing or ambiguous', () => {
+    expect(applyEdits(page, [{ find: '<p>Open 8 to 6</p>', replace: '<p>Shut</p>' }])).toContain(
+      '  <p>Shut</p>',
+    );
+    expect(
+      applyEdits(page, [{ find: '<main>\n<p>Open 8 to 6</p>\n</main>', replace: '<main></main>' }]),
+    ).toBe('<header>\n  <h1>Crumb &amp; Co</h1>\n</header>\n<main></main>\n<footer>© 2024</footer>\n');
+    expect(applyEdits(page, [{ find: '<p>Closed</p>', replace: 'x' }])).toBeNull();
+    expect(applyEdits('<li>a</li>\n<li>a</li>\n', [{ find: '<li>a</li>', replace: 'b' }])).toBeNull();
+    // One pair that doesn't fit: nothing changes (never half an edit).
+    expect(
+      applyEdits(page, [
+        { find: '  <p>Open 8 to 6</p>', replace: '  <p>Shut</p>' },
+        { find: 'nope', replace: 'x' },
+      ]),
+    ).toBeNull();
+    // Removing: an empty REPLACE.
+    expect(parseEdits('<<<FIND>>>\n<footer>© 2024</footer>\n<<<REPLACE>>>\n')).toEqual([
+      { find: '<footer>© 2024</footer>', replace: '' },
+    ]);
+  });
+});
+
+describe('autoFix', () => {
+  it('updates an old © year and keeps hidden things hidden, without the AI', () => {
+    const now = new Date('2026-12-08T00:00:00Z');
+    const files = [
+      {
+        path: 'index.html',
+        content:
+          '<head></head><div class="sheet" hidden></div><footer>&copy; 2024 Crumb · © 2019–2024 range</footer>',
+      },
+      { path: 'styles.css', content: '.sheet{display:flex}' },
+    ];
+    expect(autoFix(files, now).sort()).toEqual(['index.html', 'styles.css']);
+    expect(files[0]!.content).toContain('&copy; 2026 Crumb');
+    expect(files[0]!.content).toContain('© 2019–2024'); // a range is left as it is
+    expect(files[1]!.content.startsWith('[hidden]{display:none!important}')).toBe(true);
+    expect(autoFix(files, now)).toEqual([]);
   });
 });
 

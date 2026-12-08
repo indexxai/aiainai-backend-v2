@@ -21,6 +21,7 @@ import { briefSchema } from './apps.brief.js';
 import { WorkspacesService } from '../workspaces/workspaces.service.js';
 import {
   AddressDto,
+  AppBuildStateDto,
   AppDto,
   AppEstimateDto,
   AppSummaryDto,
@@ -95,6 +96,19 @@ export class AppsController {
   @ApiNotFoundResponse({ type: ApiErrorResponse })
   async detail(@CurrentUser() user: SessionUser, @Param('id') id: string): Promise<AppDto> {
     return this.apps.detail(await this.actor(user), id);
+  }
+
+  @Get(':id/progress')
+  @ApiOperation({
+    summary: 'A light check-in on a build: what Jack is writing now, and which files are saved',
+    description:
+      'For following a build with short requests: the page uses it when the build stream is cut ' +
+      '(proxies end long requests), and when it opens an app that is still building.',
+  })
+  @ApiOkResponse({ type: AppBuildStateDto })
+  @ApiNotFoundResponse({ type: ApiErrorResponse })
+  async progress(@CurrentUser() user: SessionUser, @Param('id') id: string): Promise<AppBuildStateDto> {
+    return this.apps.buildState(await this.actor(user), id);
   }
 
   @Delete(':id')
@@ -192,9 +206,10 @@ export class AppsController {
   @ApiOperation({
     summary: 'Ask Jack to build or change the app, streamed file by file',
     description:
-      'text/event-stream: `model` → `note` {text} → `file-start` {path} → `file-delta` {path,text}… → ' +
+      'text/event-stream: `step` {text} → `model` → `note` {text} → `file-start` {path} → `file-delta` {path,text}… → ' +
       '`file-end` {path,content} (saved) | `file-removed` {path} … → `done` | `error` {app}. ' +
-      'Building goes on if the page closes. Stop with `POST /api/apps/{id}/stop`: finished files are kept.',
+      'Building goes on if the page closes or the stream is cut; follow it with `GET /api/apps/{id}/progress`. ' +
+      'Stop with `POST /api/apps/{id}/stop`: finished files are kept.',
   })
   @ApiBody({ type: BuildAppDto })
   @ApiProduces('text/event-stream')

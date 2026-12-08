@@ -5,14 +5,22 @@ import { Types, type Model } from 'mongoose';
 import { AppError } from '../common/api-error.js';
 import { liveRuns, runKey } from '../common/live-runs.js';
 import { scoped } from '../database/scoped.js';
-import { AppBuild, type AppKind } from '../database/schemas/app-build.schema.js';
+import { AppBuild, type AppBuildProgress, type AppKind } from '../database/schemas/app-build.schema.js';
 import type { Plan } from '../database/schemas/workspace.schema.js';
 import type { AppEstimateDto } from './apps.dto.js';
 import { estimates, expectedBuildOut, expectedChangeOut, passCredits, tokensOf } from './apps.pricing.js';
 import { BUILDER } from '../models/models.logic.js';
 import { GatewayService } from '../gateway/gateway.service.js';
 import type { SseEvent } from '../chats/sse.js';
-import type { AddressDto, AppDto, AppSummaryDto, LiveDto, PlanResultDto } from './apps.dto.js';
+import type {
+  AddressDto,
+  AppBuildStateDto,
+  AppDto,
+  AppProgressDto,
+  AppSummaryDto,
+  LiveDto,
+  PlanResultDto,
+} from './apps.dto.js';
 import { UserProfile } from '../database/schemas/user-profile.schema.js';
 import {
   firstFree,
@@ -32,6 +40,8 @@ import {
   MAX_APPS,
   buildPrompt,
   cleanPath,
+  applyEdits,
+  autoFix,
   looksPartial,
   navPages,
   planFidelity,
@@ -105,6 +115,19 @@ export class AppsService {
       error: a.error ?? null,
       brief: a.brief ?? null,
       pending: a.status === 'paused' && a.pending ? { what: a.pending.what } : null,
+      progress: progressDto(a),
+    };
+  }
+
+  /** A light check-in on a build (no file contents): what Jack is doing now and which files are saved. */
+  async buildState(actor: AppActor, id: string): Promise<AppBuildStateDto> {
+    const a = await this.find(actor, id);
+    return {
+      status: a.status,
+      error: a.error ?? null,
+      progress: progressDto(a),
+      files: a.files.map((f) => ({ path: f.path, size: f.content.length })),
+      updatedAt: a.updatedAt.toISOString(),
     };
   }
 
@@ -486,8 +509,36 @@ export class AppsService {
     const removed: string[] = [];
     const notes: string[] = [];
     let finished = false;
+    /** Files whose edit couldn't be placed (FIND didn't match): written whole in one more go. */
+    const unplaced: string[] = [];
     let charged = 0;
     let error: { code: string; message: string } | null = null;
+
+    // What Jack is doing right now, saved every couple of seconds: the page follows a build with
+    // short requests when its stream is cut (proxies such as Netlify's end long requests).
+    const live: Omit<AppBuildProgress, 'at'> = {
+      step: '',
+      path: null,
+      text: '',
+      note: '',
+      startedAt: new Date(),
+    };
+    let savedAt = 0;
+    const saveProgress = async (force = false) => {
+      if (!force && Date.now() - savedAt < PROGRESS_EVERY_MS) return;
+      savedAt = Date.now();
+      await this.apps
+        .updateOne({ _id: id, status: 'building' }, { $set: { progress: { ...live, at: new Date() } } })
+        .catch((err: unknown) =>
+          this.logger.warn({ err, app: id.toHexString() }, 'Saving build progress failed'),
+        );
+    };
+    const beginStep = async function* (this: AppsService, step: string): AsyncGenerator<SseEvent> {
+      live.step = step;
+      live.note = '';
+      await saveProgress(true);
+      yield { event: 'step', data: { text: step } };
+    }.bind(this);
 
     const apply = async function* (
       this: AppsService,
@@ -496,22 +547,57 @@ export class AppsService {
       for (const e of events) {
         if (e.type === 'note') {
           notes.push(e.text);
+          live.note = (live.note + e.text).slice(0, 600);
+          await saveProgress();
           yield { event: 'note', data: { text: e.text } };
         } else if (e.type === 'file-start') {
+          live.path = e.path;
+          live.text = '';
+          await saveProgress(true);
           yield { event: 'file-start', data: { path: e.path } };
         } else if (e.type === 'file-delta') {
+          live.text += e.text;
+          await saveProgress();
           yield { event: 'file-delta', data: { path: e.path, text: e.text } };
+        } else if (e.type === 'edit-start') {
+          live.path = null;
+          live.text = '';
+          yield { event: 'file-edit', data: { path: e.path } };
+        } else if (e.type === 'edit') {
+          const before = files.find((f) => f.path === e.path)?.content;
+          const content = before === undefined ? null : applyEdits(before, e.edits);
+          if (content === null) {
+            // FIND didn't match the file: that file gets written whole in one more go.
+            if (!unplaced.includes(e.path)) unplaced.push(e.path);
+            this.logger.warn(
+              { app: id.toHexString(), path: e.path, pairs: e.edits.length },
+              'Edit did not match',
+            );
+            continue;
+          }
+          const text = content.replace(/\n$/, '') + '\n';
+          upsertFile(files, e.path, text);
+          if (!changed.includes(e.path)) changed.push(e.path);
+          savedAt = Date.now();
+          await this.apps.updateOne({ _id: id }, { $set: { files, progress: { ...live, at: new Date() } } });
+          yield { event: 'file-end', data: { path: e.path, content: text } };
         } else if (e.type === 'file-end') {
           const content = e.content.replace(/\n$/, '') + '\n';
           const before = files.find((f) => f.path === e.path)?.content;
           const problem = looksPartial(before, content)
             ? 'Jack sent only part of this file, so the full previous version was kept. Ask again if that change is missing.'
             : upsertFile(files, e.path, content);
+          live.path = null;
+          live.text = '';
           if (problem) {
             yield { event: 'file-skipped', data: { path: e.path, reason: problem } };
           } else {
             if (!changed.includes(e.path)) changed.push(e.path);
-            await this.apps.updateOne({ _id: id }, { $set: { files } });
+            savedAt = Date.now();
+            await this.apps.updateOne(
+              { _id: id },
+              { $set: { files, progress: { ...live, at: new Date() } } },
+            );
             yield { event: 'file-end', data: { path: e.path, content } };
           }
         } else {
@@ -556,6 +642,8 @@ export class AppsService {
         // A new site is asked to stay near 60k characters (~16k tokens). The provider reserves credit for
         // the whole allowance up front, so it is not larger than needed; a cut-off file gets one more go.
         maxOutputTokens: 24_000,
+        // Writing code, a model is never quiet for long: a minute of nothing means it has stalled.
+        idleMs: BUILD_IDLE_MS,
         // Charged by size: what this pass is expected to write is held, what it really used is charged.
         meter: {
           hold: (m) => passCredits(m, { outputTokens: expectedOut, inputTokens: read }),
@@ -587,11 +675,16 @@ export class AppsService {
         cut,
         requestId,
       };
+      if (unplaced.length) this.logger.warn({ ...line, unplaced }, 'Some edits could not be placed');
       if (cut) this.logger.warn(line, 'Build answer was cut off mid-file');
       else this.logger.log(line, 'Build pass finished');
     }.bind(this);
 
+    const noun = app.kind === 'mobile' ? 'app' : 'website';
     try {
+      yield* beginStep(
+        resuming ? 'Finishing the build' : fresh ? `Building the whole ${noun}` : 'Making your change',
+      );
       yield* pass(request, fresh ? expectedBuildOut(app.brief, app.kind) : expectedChangeOut(files));
       // Ran out of room mid-file: one more go for that file, written more compactly.
       if (cut) {
@@ -600,7 +693,18 @@ export class AppsService {
           request: `Your last answer was cut off while writing ${file}, so ${file} was not saved. Write ${file} again, complete from its first line to its last and more compactly (shorter copy, fewer repeated blocks, no comments), then any other files you had not written yet. Keep everything else exactly as it is.`,
           what: [`Write ${file}`, 'Check every page'],
         };
+        yield* beginStep(`Finishing ${file}`);
         yield* pass(stage.request, 10_000);
+      }
+      // An edit that couldn't be placed: that file, written whole, with the change.
+      if (unplaced.length && !error) {
+        const list = unplaced.splice(0).join(', ');
+        stage = {
+          request: `${request}\n\nYour last answer's edits to ${list} could not be applied, because their FIND text did not match the current file exactly. Write ${list} again WHOLE with <<<FILE>>> blocks, with that change made, complete from the first line to the last. Keep everything else exactly as it is.`,
+          what: [`Update ${list}`],
+        };
+        yield* beginStep(`Updating ${list}`);
+        yield* pass(stage.request, expectedChangeOut(files.filter((f) => list.split(', ').includes(f.path))));
       }
       // The approved plan is the whole site. If the builder added pages nobody asked for (or left one
       // out), it gets one more go with the exact list, so the person never has to ask twice.
@@ -621,19 +725,31 @@ export class AppsService {
               .filter(Boolean)
               .join(' ')
           : '';
-      // Problems anyone would notice (grey labelled boxes, dead buttons, a phone menu that never opens,
-      // an old © year) that this build brought in, fixed in the same one extra go.
+      // Small things are fixed in code straight away (an old © year…), with no extra round with the AI.
+      if (finished) {
+        const fixed = autoFix(files);
+        if (fixed.length) {
+          await this.apps.updateOne({ _id: id }, { $set: { files } });
+          for (const path of fixed) {
+            if (!changed.includes(path)) changed.push(path);
+            yield { event: 'file-end', data: { path, content: files.find((f) => f.path === path)!.content } };
+          }
+        }
+      }
+      // Problems anyone would notice (grey labelled boxes, dead buttons, a phone menu that never opens)
+      // that this build brought in, fixed in the same one extra go.
       const had = new Set(qualityIssues(app.files));
       const issues = finished ? qualityIssues(files).filter((i) => !had.has(i)) : [];
       if (pageFix || issues.length) {
         const fix = [
           pageFix,
           issues.length ? `Fix these problems in the site:\n${issues.map((i) => `- ${i}`).join('\n')}` : '',
-          'Keep everything else exactly as it is, and rewrite only the files that need the fix.',
+          'Keep everything else exactly as it is: send only the changed parts with EDIT blocks.',
         ]
           .filter(Boolean)
           .join('\n\n');
         stage = { request: fix, what: ['Check every page and fix what’s off'] };
+        yield* beginStep('Checking every page and fixing what’s off');
         yield* pass(fix, expectedChangeOut(files));
       }
     } catch (err) {
@@ -719,6 +835,7 @@ export class AppsService {
         {
           $set: {
             status,
+            progress: null,
             error: short && !paused ? null : (error?.message ?? null),
             pending: paused ? stage : null,
             ...(renamed && { name: renamed.slice(0, 120) }),
@@ -737,4 +854,23 @@ export class AppsService {
       ? { event: 'error', data: { ...error, ...(short ? { credits: short } : {}), app: this.dto(saved) } }
       : { event: 'done', data: { app: this.dto(saved) } };
   }
+}
+
+/** A build gives up on a model that sends nothing for this long (MODEL_IDLE_MS still wins if shorter). */
+const BUILD_IDLE_MS = 60_000;
+
+/** How often a running build's progress is saved for the page to check in on. */
+const PROGRESS_EVERY_MS = 1500;
+
+function progressDto(a: { status: string; progress?: AppBuildProgress | null }): AppProgressDto | null {
+  const p = a.status === 'building' ? a.progress : null;
+  if (!p) return null;
+  return {
+    step: p.step,
+    path: p.path,
+    text: p.text,
+    note: p.note,
+    startedAt: new Date(p.startedAt).toISOString(),
+    at: new Date(p.at).toISOString(),
+  };
 }

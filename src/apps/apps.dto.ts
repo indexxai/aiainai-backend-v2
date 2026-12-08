@@ -111,6 +111,30 @@ export class AppEstimateDto {
   finish!: number | null;
 }
 
+export class AppProgressDto {
+  @ApiProperty({ example: 'Building the whole website' }) step!: string;
+  @ApiProperty({ type: String, nullable: true, description: 'The file being written' }) path!: string | null;
+  @ApiProperty({ description: 'What is written of that file so far' }) text!: string;
+  @ApiProperty({ description: 'What Jack said about this step' }) note!: string;
+  @ApiProperty() startedAt!: string;
+  @ApiProperty({ description: 'When this was saved (about every 2 seconds while writing)' }) at!: string;
+}
+
+export class AppFileSizeDto {
+  @ApiProperty() path!: string;
+  @ApiProperty() size!: number;
+}
+
+/** A light check-in on a build: the page follows a build with these instead of one long stream. */
+export class AppBuildStateDto {
+  @ApiProperty({ enum: ['idle', 'building', 'ready', 'stopped', 'failed', 'paused'] }) status!: string;
+  @ApiProperty({ type: String, nullable: true }) error!: string | null;
+  @ApiProperty({ type: AppProgressDto, nullable: true }) progress!: AppProgressDto | null;
+  @ApiProperty({ type: [AppFileSizeDto], description: 'Saved files (fetch the app when these change)' })
+  files!: AppFileSizeDto[];
+  @ApiProperty() updatedAt!: string;
+}
+
 export class AppDto extends AppSummaryDto {
   @ApiProperty({ type: [AppFileDto] }) files!: AppFileDto[];
   @ApiProperty({ type: [AppStepDto] }) steps!: AppStepDto[];
@@ -118,6 +142,12 @@ export class AppDto extends AppSummaryDto {
   @ApiProperty({ type: BriefDto, nullable: true }) brief!: BriefDto | null;
   @ApiProperty({ type: AppPendingDto, nullable: true, description: 'Paused: what is left to build' })
   pending!: AppPendingDto | null;
+  @ApiProperty({
+    type: AppProgressDto,
+    nullable: true,
+    description: 'While building: what Jack is doing now',
+  })
+  progress!: AppProgressDto | null;
 }
 
 export class CreateAppDto {
