@@ -40,6 +40,22 @@ export interface AppBuildLive {
   at: Date;
 }
 
+/**
+ * What a running build is doing right now, saved every couple of seconds so the page can follow
+ * it with short requests (a long stream gets cut by proxies such as Netlify's).
+ */
+export interface AppBuildProgress {
+  /** In plain words: "Building the whole website", "Checking every page…". */
+  step: string;
+  /** The file being written, and what is written of it so far. */
+  path: string | null;
+  text: string;
+  /** What Jack said about this step. */
+  note: string;
+  startedAt: Date;
+  at: Date;
+}
+
 /** A mini app Jack builds: its files, and the history of changes that made them. */
 @Schema({ ...baseSchemaOptions, collection: 'apps' })
 export class AppBuild {
@@ -56,6 +72,8 @@ export class AppBuild {
   /** The plain-language plan Jack wrote (and the person approved) before building. */
   @Prop({ type: Object, default: null }) brief?: Brief | null;
   @Prop({ type: String, enum: APP_STATUS, default: 'idle' }) status!: (typeof APP_STATUS)[number];
+  /** Only while building: see AppBuildProgress. */
+  @Prop({ type: Object, default: null }) progress?: AppBuildProgress | null;
   @Prop({ type: String, default: null }) error?: string | null;
   @Prop({ type: Number, default: 0 }) credits!: number;
   @Prop({ type: Object, default: null }) pending?: AppBuildPending | null;

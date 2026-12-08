@@ -40,7 +40,8 @@ export function expectedChangeOut(files: Array<{ path: string; content: string }
   const size = (p: RegExp) => files.filter((f) => p.test(f.path)).reduce((s, f) => s + f.content.length, 0);
   const page = size(/\.html?$/i);
   const rest = size(/\.(css|js)$/i);
-  return Math.min(24_000, Math.max(3_000, tokensOf(page + rest * 0.4)));
+  // Changes are sent as edits (only the changed parts), so a change writes a fraction of the files.
+  return Math.min(24_000, Math.max(2_000, tokensOf(page * 0.35 + rest * 0.15)));
 }
 
 /** What the prompt for a pass reads: the instructions plus the current files. */

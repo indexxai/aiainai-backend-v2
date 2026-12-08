@@ -7,7 +7,8 @@ export interface SseEvent {
   data: unknown;
 }
 
-const HEARTBEAT_MS = 15_000;
+/** A ping this often keeps proxies from closing a quiet stream, and lets the page notice a dead one quickly. */
+const HEARTBEAT_MS = 5_000;
 
 /** The request ID pino-http assigned (also on the response header). */
 export function requestIdOf(req: Request, res: Response): string | undefined {

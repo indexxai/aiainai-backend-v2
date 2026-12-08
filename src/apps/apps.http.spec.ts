@@ -16,6 +16,7 @@ describe('apps over HTTP', () => {
   const api = () => request(app.getHttpServer());
   const seen: GatewayRequest[] = [];
   let answer = '';
+  let hold: Promise<void> | null = null;
   const queue: string[] = [];
   const plans: { system: string; user: string }[] = [];
   const planAnswer = {
@@ -94,7 +95,11 @@ describe('apps over HTTP', () => {
           needed: 30,
           available: 5,
         });
-      for (let i = 0; i < say.length; i += 9) yield { type: 'text', delta: say.slice(i, i + 9) };
+      for (let i = 0; i < say.length; i += 9) {
+        // A test can hold the answer halfway, to look at the build while it runs.
+        if (hold && i >= say.length / 2) await hold;
+        yield { type: 'text', delta: say.slice(i, i + 9) };
+      }
       yield { type: 'finish', outcome: 'ok', credits: 1, usage: { inputTokens: 1, outputTokens: 1 } };
     };
     gw.object = (async (req: {
@@ -145,6 +150,66 @@ describe('apps over HTTP', () => {
       ['index.html', 'app.js'],
       ['app.js'],
     ]);
+  });
+
+  it('saves what a running build is doing, so the page can follow it with short requests', async () => {
+    const id = (await send(a, 'post', '/apps', { name: 'Follow' }).expect(200)).body.id as string;
+    answer = `Writing it.\n<<<FILE index.html>>>\n<h1>Hello</h1>\n${'<p>more</p>\n'.repeat(40)}<<<END>>>\n`;
+    let release!: () => void;
+    hold = new Promise<void>((r) => (release = r));
+    const running = build(a, id, 'a page').then((r) => r);
+    let state: {
+      status: string;
+      progress: { step: string; path: string | null; note: string } | null;
+    } | null = null;
+    for (let i = 0; i < 50; i++) {
+      state = (await get(a, `/apps/${id}/progress`).expect(200)).body;
+      if (state?.progress?.path) break;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    expect(state).toMatchObject({
+      status: 'building',
+      progress: { step: 'Building the whole website', path: 'index.html', note: 'Writing it.\n' },
+    });
+    expect((await get(a, `/apps/${id}`).expect(200)).body.progress.path).toBe('index.html');
+    release();
+    hold = null;
+    const text = (await running).body as string;
+    expect(text).toContain('event: step\ndata: {"text":"Building the whole website"}');
+    const after = (await get(a, `/apps/${id}/progress`).expect(200)).body;
+    expect(after).toMatchObject({ status: 'ready', progress: null, error: null });
+    expect(after.files).toEqual([{ path: 'index.html', size: expect.any(Number) }]);
+    await get(b, `/apps/${id}/progress`).expect(404);
+  });
+
+  it('makes a change by editing only the changed parts, and writes the file whole if an edit misses', async () => {
+    const id = (await send(a, 'post', '/apps', { name: 'Bakery' }).expect(200)).body.id as string;
+    const page = `<h1>Crumb</h1>\n${'<p>bread</p>\n'.repeat(30)}<footer>Open 8 to 6</footer>`;
+    answer = `New site.\n<<<FILE index.html>>>\n${page}\n<<<END>>>\n`;
+    await build(a, id, 'a bakery site').expect(200);
+
+    answer =
+      'New hours.\n<<<EDIT index.html>>>\n<<<FIND>>>\n<footer>Open 8 to 6</footer>\n<<<REPLACE>>>\n<footer>Open 7 to 7</footer>\n<<<END>>>\n';
+    const text = (await build(a, id, 'open 7 to 7')).body as string;
+    expect(text).toContain('event: file-edit');
+    expect(text).toContain('event: file-end');
+    const one = (await get(a, `/apps/${id}`).expect(200)).body;
+    expect(one.files[0].content).toBe(page.replace('Open 8 to 6', 'Open 7 to 7') + '\n');
+    expect(one.steps.at(-1)).toMatchObject({ request: 'open 7 to 7', changed: ['index.html'] });
+
+    // FIND isn't in the file: nothing is half-changed, and the file is written whole in one more go.
+    const calls = seen.length;
+    queue.push(
+      'Bigger title.\n<<<EDIT index.html>>>\n<<<FIND>>>\n<h1>Crumbs and more</h1>\n<<<REPLACE>>>\n<h1>CRUMB</h1>\n<<<END>>>\n',
+      `Here it is whole.\n<<<FILE index.html>>>\n${page.replace('<h1>Crumb</h1>', '<h1>CRUMB</h1>').replace('Open 8 to 6', 'Open 7 to 7')}\n<<<END>>>\n`,
+    );
+    await build(a, id, 'make the title uppercase').expect(200);
+    expect(seen.length - calls).toBe(2);
+    expect(String(seen.at(-1)!.messages[0]!.content)).toContain('could not be applied');
+    const two = (await get(a, `/apps/${id}`).expect(200)).body;
+    expect(two.status).toBe('ready');
+    expect(two.files[0].content).toContain('<h1>CRUMB</h1>');
+    expect(two.files[0].content).toContain('Open 7 to 7');
   });
 
   it('lets the person edit files, rejects unsafe paths, and zips the project', async () => {
@@ -286,7 +351,9 @@ describe('apps over HTTP', () => {
     expect(seen.length - n).toBe(2);
     const fix = String(seen.at(-1)!.messages[0]!.content);
     expect(fix).toContain('"Map to Bakery"');
-    expect(fix).toContain('© 2020');
+    // An old © year is fixed in code straight away, not left to the AI.
+    expect(fix).not.toContain('© 2020');
+    expect(fix).toContain(`&copy; ${new Date().getFullYear()}`);
     expect(fix).toContain('"Order"');
 
     // problems that were already there before a change do not trigger another pass every time

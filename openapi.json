@@ -3850,6 +3850,58 @@
         ]
       }
     },
+    "/api/apps/{id}/progress": {
+      "get": {
+        "description": "For following a build with short requests: the page uses it when the build stream is cut (proxies end long requests), and when it opens an app that is still building.",
+        "operationId": "AppsController_progress",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppBuildStateDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "A light check-in on a build: what Jack is writing now, and which files are saved",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
     "/api/apps/{id}/files": {
       "put": {
         "operationId": "AppsController_saveFile",
@@ -4119,7 +4171,7 @@
     },
     "/api/apps/{id}/build": {
       "post": {
-        "description": "text/event-stream: `model` → `note` {text} → `file-start` {path} → `file-delta` {path,text}… → `file-end` {path,content} (saved) | `file-removed` {path} … → `done` | `error` {app}. Building goes on if the page closes. Stop with `POST /api/apps/{id}/stop`: finished files are kept.",
+        "description": "text/event-stream: `step` {text} → `model` → `note` {text} → `file-start` {path} → `file-delta` {path,text}… → `file-end` {path,content} (saved) | `file-removed` {path} … → `done` | `error` {app}. Building goes on if the page closes or the stream is cut; follow it with `GET /api/apps/{id}/progress`. Stop with `POST /api/apps/{id}/stop`: finished files are kept.",
         "operationId": "AppsController_build",
         "parameters": [
           {
@@ -9169,6 +9221,43 @@
           "what"
         ]
       },
+      "AppProgressDto": {
+        "type": "object",
+        "properties": {
+          "step": {
+            "type": "string",
+            "example": "Building the whole website"
+          },
+          "path": {
+            "type": "string",
+            "nullable": true,
+            "description": "The file being written"
+          },
+          "text": {
+            "type": "string",
+            "description": "What is written of that file so far"
+          },
+          "note": {
+            "type": "string",
+            "description": "What Jack said about this step"
+          },
+          "startedAt": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string",
+            "description": "When this was saved (about every 2 seconds while writing)"
+          }
+        },
+        "required": [
+          "step",
+          "path",
+          "text",
+          "note",
+          "startedAt",
+          "at"
+        ]
+      },
       "AppDto": {
         "type": "object",
         "properties": {
@@ -9248,6 +9337,16 @@
                 "$ref": "#/components/schemas/AppPendingDto"
               }
             ]
+          },
+          "progress": {
+            "nullable": true,
+            "description": "While building: what Jack is doing now",
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AppProgressDto"
+              }
+            ]
           }
         },
         "required": [
@@ -9263,7 +9362,69 @@
           "steps",
           "error",
           "brief",
-          "pending"
+          "pending",
+          "progress"
+        ]
+      },
+      "AppFileSizeDto": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "size": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "path",
+          "size"
+        ]
+      },
+      "AppBuildStateDto": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "idle",
+              "building",
+              "ready",
+              "stopped",
+              "failed",
+              "paused"
+            ]
+          },
+          "error": {
+            "type": "string",
+            "nullable": true
+          },
+          "progress": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AppProgressDto"
+              }
+            ]
+          },
+          "files": {
+            "description": "Saved files (fetch the app when these change)",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AppFileSizeDto"
+            }
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "error",
+          "progress",
+          "files",
+          "updatedAt"
         ]
       },
       "SaveAppFileDto": {

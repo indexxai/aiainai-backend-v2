@@ -43,11 +43,20 @@ export type BuildEvent =
   | { type: 'file-start'; path: string }
   | { type: 'file-delta'; path: string; text: string }
   | { type: 'file-end'; path: string; content: string }
+  /** Only the changed parts of a file that exists: each `find` is replaced by its `replace`. */
+  | { type: 'edit-start'; path: string }
+  | { type: 'edit'; path: string; edits: FileEdit[] }
   | { type: 'delete'; path: string };
+
+export interface FileEdit {
+  find: string;
+  replace: string;
+}
 
 // Models sometimes drop the word FILE (`<<<index.html>>>`), so it is optional; the path must look
 // like a file (a dot or a slash), which keeps `<<<END>>>` and `<<<DELETE x>>>` out.
-const OPEN = /<<<(?:FILE\s+)?(?!DELETE\s)(?!END\b)([^>\n<]*[./][^>\n<]*?)\s*>>>[ \t]*\r?\n/;
+const OPEN = /<<<(?:FILE\s+)?(?!DELETE\s)(?!EDIT\s)(?!END\b)([^>\n<]*[./][^>\n<]*?)\s*>>>[ \t]*\r?\n/;
+const EDIT = /<<<EDIT\s+([^>\n]+?)\s*>>>[ \t]*\r?\n/;
 const DELETE = /<<<DELETE\s+([^>\n]+?)\s*>>>\n?/;
 const CLOSE = '\n<<<END>>>';
 
@@ -64,6 +73,8 @@ const CLOSE = '\n<<<END>>>';
 export class BuildParser {
   private buf = '';
   private current: { path: string; content: string } | null = null;
+  /** An EDIT block whose end hasn't arrived yet. */
+  private editing: string | null = null;
 
   /** Feed streamed text; returns the events that are now certain. */
   push(chunk: string): BuildEvent[] {
@@ -75,12 +86,13 @@ export class BuildParser {
   finish(): BuildEvent[] {
     const out = this.drain(true);
     this.current = null;
+    this.editing = null;
     return out;
   }
 
   /** Path of the file being written right now, if any. */
   get open(): string | null {
-    return this.current?.path ?? null;
+    return this.current?.path ?? this.editing;
   }
 
   private drain(final: boolean): BuildEvent[] {
@@ -108,9 +120,24 @@ export class BuildParser {
         }
         return out;
       }
+      if (this.editing) {
+        // An edit is applied whole: wait for its end.
+        const end = this.buf.indexOf(CLOSE);
+        if (end < 0) {
+          if (final) this.buf = '';
+          return out;
+        }
+        out.push({ type: 'edit', path: this.editing, edits: parseEdits(this.buf.slice(0, end)) });
+        this.buf = this.buf.slice(end + CLOSE.length).replace(/^\n/, '');
+        this.editing = null;
+        continue;
+      }
       const open = OPEN.exec(this.buf);
       const del = DELETE.exec(this.buf);
-      const hit = [open, del].filter((m): m is RegExpExecArray => !!m).sort((a, b) => a.index - b.index)[0];
+      const edit = EDIT.exec(this.buf);
+      const hit = [open, del, edit]
+        .filter((m): m is RegExpExecArray => !!m)
+        .sort((a, b) => a.index - b.index)[0];
       if (!hit) {
         // Narration: hold back a possible start of a marker.
         const lt = this.buf.lastIndexOf('<<<');
@@ -131,6 +158,11 @@ export class BuildParser {
         if (path) out.push({ type: 'delete', path });
         continue;
       }
+      if (hit === edit && path) {
+        this.editing = path;
+        out.push({ type: 'edit-start', path });
+        continue;
+      }
       if (!path) {
         // Unsafe path: skip this file's body.
         const end = this.buf.indexOf(CLOSE);
@@ -147,14 +179,72 @@ export class BuildParser {
   }
 }
 
+/** The FIND / REPLACE pairs of an EDIT block's body. */
+export function parseEdits(body: string): FileEdit[] {
+  const out: FileEdit[] = [];
+  for (const part of body.split(/^<<<FIND>>>[ \t]*\r?\n/m).slice(1)) {
+    const m = /\r?\n<<<REPLACE>>>[ \t]*(?:\r?\n|$)/.exec(part);
+    if (!m) {
+      out.push({ find: part, replace: '\u0000' }); // no REPLACE: can't be applied
+      continue;
+    }
+    out.push({
+      find: part.slice(0, m.index),
+      replace: part.slice(m.index + m[0].length).replace(/\r?\n$/, ''),
+    });
+  }
+  return out;
+}
+
+/**
+ * Applies an edit's FIND / REPLACE pairs, in order, to a file. Each FIND must match one place:
+ * exactly, or line by line ignoring indentation and trailing spaces. Returns null when any pair
+ * can't be placed, so a file is never half-changed.
+ */
+export function applyEdits(content: string, edits: FileEdit[]): string | null {
+  if (!edits.length) return null;
+  let text = content;
+  for (const e of edits) {
+    if (e.replace === '\u0000' || !e.find.trim()) return null;
+    const at = text.indexOf(e.find);
+    if (at >= 0) {
+      if (text.indexOf(e.find, at + 1) >= 0) return null; // more than one place: ambiguous
+      text = text.slice(0, at) + e.replace + text.slice(at + e.find.length);
+      continue;
+    }
+    const lines = text.split('\n');
+    const want = e.find
+      .replace(/\n+$/, '')
+      .split('\n')
+      .map((l) => l.trim());
+    const hits: number[] = [];
+    for (let i = 0; i + want.length <= lines.length; i++)
+      if (want.every((w, j) => lines[i + j]!.trim() === w)) hits.push(i);
+    if (hits.length !== 1) return null;
+    const i = hits[0]!;
+    lines.splice(i, want.length, ...(e.replace ? e.replace.replace(/\n+$/, '').split('\n') : []));
+    text = lines.join('\n');
+  }
+  return text;
+}
+
 const REPLY_FORMAT = `Reply format (exactly):
 1. One or two plain sentences saying what you are building or changing.
-2. For every file you create or change, the WHOLE file, using these markers exactly (the word FILE is required, each marker on its own line):
+2. A NEW file (or a file you rewrite almost entirely) is written WHOLE, using these markers exactly (the word FILE is required, each marker on its own line):
 <<<FILE path/name.ext>>>
 file contents
 <<<END>>>
-3. To remove a file: <<<DELETE path/name.ext>>>
-Each file block REPLACES the whole file, so it must be complete from its first line to its last, even for a one-line change: never write only the changed part, and never notes like "previous styles remain unchanged", "rest of the code" or "...". Only output files that change. Paths are relative, with no leading slash and no hidden (dot) files. Write the files in this order: index.html, styles.css, app.js, then any others, and README.md last (a few lines: what it is, how to run it) when starting a new app. Keep the whole answer compact so it finishes quickly and never runs out of room: about 60,000 characters in total for a new site (roughly index.html up to 30,000, styles.css up to 18,000, app.js up to 10,000); write lean CSS (shared classes, no repeated rules), no comments, and draw illustrations with short SVGs. Never write a marker without the word FILE (not <<<index.html>>>), never wrap files in code fences, and write nothing after the last file.`;
+A whole file must be complete from its first line to its last: never notes like "previous styles remain unchanged", "rest of the code" or "...".
+3. To CHANGE a file that already exists, send only the changed parts, which is much faster (the person is waiting):
+<<<EDIT path/name.ext>>>
+<<<FIND>>>
+a few whole lines copied EXACTLY from the current file, enough to appear only once
+<<<REPLACE>>>
+those lines as they should be now
+<<<END>>>
+Put as many FIND / REPLACE pairs in one EDIT block as you need, in the order they appear in the file, each kept small. Copy FIND character for character from the current file (same indentation, no "..." and no shortening). To add something, FIND the lines next to where it goes and REPLACE them with those lines plus the new ones; to remove something, leave REPLACE empty.
+4. To remove a file: <<<DELETE path/name.ext>>>
+Only output files that change. Paths are relative, with no leading slash and no hidden (dot) files. Write the files in this order: index.html, styles.css, app.js, then any others, and README.md last (a few lines: what it is, how to run it) when starting a new app. Keep the whole answer compact so it finishes quickly and never runs out of room: about 60,000 characters in total for a new site (roughly index.html up to 30,000, styles.css up to 18,000, app.js up to 10,000); write lean CSS (shared classes, no repeated rules), no comments, and draw illustrations with short SVGs. Never write a marker without the word FILE (not <<<index.html>>>), never wrap files in code fences, and write nothing after the last file.`;
 
 export const BUILD_SYSTEM = `You are Jack's app builder. You build small, complete, working web apps from a description.
 
@@ -204,7 +294,7 @@ export function buildPrompt(files: AppFile[], request: string, brief?: Brief | n
     seed && !files.length
       ? `Variation seed: ${seed}. This is a new build: use the seed to choose between equally good options (hero composition, order and shape of the blocks, card style, font pairing, corner roundness, copy voice), so two sites of the same kind never look alike.\n\n`
       : files.length
-        ? 'This is a change to an existing design: keep its layout, fonts and colours unless the request says otherwise, and change only what was asked.\n\n'
+        ? 'This is a change to an existing design: keep its layout, fonts and colours unless the request says otherwise, and change only what was asked. Send the changes to existing files as EDIT blocks (only the changed parts), not whole files.\n\n'
         : '';
   const plan = brief
     ? `Approved plan (build exactly this, in this style and these colours):\n${briefText(brief)}\n\nPage contract: the site has exactly these ${brief.pages.length} ${brief.pages.length === 1 ? 'page' : 'pages'}, in this order: ${brief.pages.map((p) => p.name).join(', ')}. Give each its own header link and section (or its own tab and screen in a phone app), and add no other page or section (the footer and the hero are fine). If the request below asks for a page to be added or removed, change the list accordingly.\n\n`
@@ -303,6 +393,52 @@ export function navPages(files: AppFile[]): string[] | null {
  * that never opens), filler text and an old copyright year. Each comes back as a plain instruction
  * for the builder's fix-up pass. Weaker models skip these rules often; this catches it every time.
  */
+/**
+ * Small problems fixed in code, with no extra round with the AI (each round rewrites files and
+ * takes a minute or more): an old © year, and elements marked hidden that CSS shows anyway.
+ * Changes `files` in place and returns the paths it changed.
+ */
+export function autoFix(files: AppFile[], now = new Date()): string[] {
+  const changed = new Set<string>();
+  const year = String(now.getFullYear());
+  for (const f of files) {
+    if (!/\.html?$/i.test(f.path)) continue;
+    const next = f.content.replace(
+      /((?:©|&copy;)\s*)(\d{4})(?!\s*[-–]\s*\d)/gi,
+      (m, pre: string, y: string) => (Number(y) < Number(year) && Number(y) > 1990 ? `${pre}${year}` : m),
+    );
+    if (next !== f.content) {
+      f.content = next;
+      changed.add(f.path);
+    }
+  }
+  const html = files.find((f) => f.path === 'index.html');
+  const css = files.find((f) => f.path.endsWith('.css'));
+  const hiddenRule = /\[hidden\][^{]*\{[^}]*display\s*:\s*none/i;
+  const allCss = files
+    .filter((f) => f.path.endsWith('.css'))
+    .map((f) => f.content)
+    .join('\n');
+  if (
+    html &&
+    /\shidden(?:\s|=|>)/i.test(html.content) &&
+    !hiddenRule.test(allCss) &&
+    !hiddenRule.test(html.content)
+  ) {
+    if (css) {
+      css.content = `[hidden]{display:none!important}\n${css.content}`;
+      changed.add(css.path);
+    } else if (/<\/head>/i.test(html.content)) {
+      html.content = html.content.replace(
+        /<\/head>/i,
+        '<style>[hidden]{display:none!important}</style>\n</head>',
+      );
+      changed.add(html.path);
+    }
+  }
+  return [...changed];
+}
+
 export function qualityIssues(files: AppFile[], now = new Date()): string[] {
   const html = files.find((f) => f.path === 'index.html')?.content ?? '';
   if (!html) return [];

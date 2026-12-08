@@ -30,6 +30,8 @@ export interface GatewayRequest {
   /** Aborting (the Stop button, a closed tab) ends the call; see `charge` rules below. */
   abortSignal?: AbortSignal;
   maxOutputTokens?: number;
+  /** Give up sooner than usual when the model sends nothing for this long (MODEL_IDLE_MS, 2 minutes, still caps it). */
+  idleMs?: number;
   /**
    * Credits for this call instead of the model's per-message price (e.g. a document costs the
    * model price × a length factor). `onStop` decides the charge when stopped part-way.
@@ -164,6 +166,7 @@ export class GatewayService {
       let finishReason = '';
       let stalled = false;
       let idle: ReturnType<typeof setTimeout> | undefined;
+      const idleMs = Math.min(req.idleMs ?? this.idleMs, this.idleMs);
 
       try {
         yield {
@@ -197,7 +200,7 @@ export class GatewayService {
               upstream.abort(new Error('The model went quiet'));
               void parts.return?.();
               reject(new Error('The model went quiet'));
-            }, this.idleMs);
+            }, idleMs);
             parts.next().then(resolve, reject);
           });
         for (let step = await next(); !step.done; step = await next()) {
@@ -236,7 +239,7 @@ export class GatewayService {
       } catch (err) {
         if (stalled) {
           state = 'failed';
-          failure = new Error(`The model sent nothing for ${Math.round(this.idleMs / 1000)}s`);
+          failure = new Error(`The model sent nothing for ${Math.round(idleMs / 1000)}s`);
         } else if (upstream.signal.aborted) {
           state = 'stopped';
         } else {

@@ -15,8 +15,9 @@ describe('builder pricing (by size)', () => {
     expect(expectedBuildOut(brief(1))).toBe(8_500);
     expect(expectedBuildOut(brief(4))).toBe(16_000);
     expect(expectedBuildOut(brief(12))).toBe(24_000);
-    expect(expectedChangeOut([])).toBe(3_000);
-    expect(expectedChangeOut([{ path: 'index.html', content: 'x'.repeat(40_000) }])).toBe(10_000);
+    // Changes are sent as edits: about a third of the page, at least 2,000 tokens.
+    expect(expectedChangeOut([])).toBe(2_000);
+    expect(expectedChangeOut([{ path: 'index.html', content: 'x'.repeat(40_000) }])).toBe(3_500);
   });
 
   it('estimates a four-page site at about 30–35 credits and a change by the size of its files', () => {
@@ -26,6 +27,6 @@ describe('builder pricing (by size)', () => {
     });
     expect(e.build).toBeGreaterThanOrEqual(30);
     expect(e.build).toBeLessThanOrEqual(35);
-    expect(e.change).toBe(passCredits(sonnet, { outputTokens: 3_000, inputTokens: 6_000 }));
+    expect(e.change).toBe(passCredits(sonnet, { outputTokens: 2_000, inputTokens: 6_000 }));
   });
 });
