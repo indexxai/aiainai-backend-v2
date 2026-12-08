@@ -44,6 +44,7 @@ export class SitesController {
         'Content-Security-Policy',
         "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-src 'self'; base-uri 'none'",
       );
+    if ('asset' in r) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     res.status(200);
     res.setHeader('Content-Type', r.type);
     res.send(r.body);

@@ -4224,6 +4224,92 @@
         ]
       }
     },
+    "/api/apps/{id}/assets": {
+      "post": {
+        "description": "It goes into the project under images/ and is never changed. Mention its path in `images` when asking Jack to build or change, so Jack sees it and uses it (\"use this photo in the hero\").",
+        "operationId": "AppsController_addAsset",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddAppAssetDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppAssetDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Upload a picture for the app (PNG, JPEG, WebP or GIF, up to 3 MB)",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/api/apps/{id}/assets/{path}": {
+      "get": {
+        "operationId": "AppsController_asset",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The picture"
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "A picture uploaded for the app (for its owner’s preview)",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
     "/api/apps/{id}/estimate": {
       "get": {
         "operationId": "AppsController_estimate",
@@ -9039,6 +9125,13 @@
           "request": {
             "type": "string"
           },
+          "images": {
+            "description": "Pictures attached to the request (their paths)",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "note": {
             "type": "string",
             "description": "What Jack said it was doing"
@@ -9061,6 +9154,7 @@
         },
         "required": [
           "request",
+          "images",
           "note",
           "changed",
           "removed",
@@ -9270,6 +9364,48 @@
           "at"
         ]
       },
+      "AppAssetDto": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "example": "images/shop-front-3f9a.webp",
+            "description": "Where it sits in the project"
+          },
+          "name": {
+            "type": "string",
+            "example": "shop-front.jpg",
+            "description": "Its name on the person’s device"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "image/png",
+              "image/jpeg",
+              "image/webp",
+              "image/gif"
+            ]
+          },
+          "size": {
+            "type": "number",
+            "description": "Bytes"
+          },
+          "width": {
+            "type": "number"
+          },
+          "height": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "path",
+          "name",
+          "type",
+          "size",
+          "width",
+          "height"
+        ]
+      },
       "AppDto": {
         "type": "object",
         "properties": {
@@ -9359,6 +9495,13 @@
                 "$ref": "#/components/schemas/AppProgressDto"
               }
             ]
+          },
+          "assets": {
+            "description": "Pictures the person uploaded, oldest first",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AppAssetDto"
+            }
           }
         },
         "required": [
@@ -9375,7 +9518,8 @@
           "error",
           "brief",
           "pending",
-          "progress"
+          "progress",
+          "assets"
         ]
       },
       "AppFileSizeDto": {
@@ -9504,11 +9648,42 @@
             "type": "boolean",
             "description": "Carry on a build that paused when credits ran out"
           },
+          "images": {
+            "description": "Pictures attached to this request (their paths, from POST /api/apps/{id}/assets)",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "model": {
             "type": "string",
             "description": "A model key or \"auto\""
           }
         }
+      },
+      "AddAppAssetDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120,
+            "example": "shop-front.jpg"
+          },
+          "data": {
+            "type": "string",
+            "description": "The picture, base64 (PNG, JPEG, WebP or GIF, up to 3 MB)"
+          },
+          "width": {
+            "type": "number"
+          },
+          "height": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "name",
+          "data"
+        ]
       },
       "AppEstimateDto": {
         "type": "object",

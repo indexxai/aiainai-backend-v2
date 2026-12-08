@@ -82,6 +82,7 @@ import { FilesController } from '../files/files.controller.js';
 import { FilesService } from '../files/files.service.js';
 import { ProjectsController } from '../projects/projects.controller.js';
 import { ProjectsService } from '../projects/projects.service.js';
+import { AppAssetSchema } from '../database/schemas/app-asset.schema.js';
 import { AppBuildSchema } from '../database/schemas/app-build.schema.js';
 import { AppsController } from '../apps/apps.controller.js';
 import { AppsService } from '../apps/apps.service.js';
@@ -135,6 +136,7 @@ export async function createMemoryApp(opts: MemoryAppOptions = {}): Promise<INes
     Upload: new MemoryModel('Upload', UploadSchema),
     Project: new MemoryModel('Project', ProjectSchema),
     AppBuild: new MemoryModel('AppBuild', AppBuildSchema),
+    AppAsset: new MemoryModel('AppAsset', AppAssetSchema),
     AiModel: new MemoryModel('AiModel', AiModelSchema),
     CreditEntry: new MemoryModel('CreditEntry', CreditEntrySchema),
     DocumentRecord: new MemoryModel('DocumentRecord', DocumentRecordSchema),

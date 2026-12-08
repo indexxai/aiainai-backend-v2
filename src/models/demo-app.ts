@@ -1506,12 +1506,12 @@ export function sampleBuild(system: string, user: string): string | null {
     const lead = edit.did.length
       ? `Done: I ${edit.did.join(', ')}.`
       : `I rebuilt ${parsed.name} with your change. If it is not what you meant, say it another way, for example “change the name to Kash Tech” or “make it green”.`;
-    return `${lead}\n${isMobile ? mobile(parsed) : website(parsed)}\n`;
+    return usePictures(`${lead}\n${isMobile ? mobile(parsed) : website(parsed)}\n`, user);
   }
   const lead = isMobile
     ? `Building ${parsed.name} as a phone app with a bottom menu and tappable screens.`
     : `Building ${parsed.name} as a one-page website with a hero, cards, steps and a contact form.`;
-  const out = `${lead}\n${isMobile ? mobile(parsed) : website(parsed)}\n`;
+  const out = usePictures(`${lead}\n${isMobile ? mobile(parsed) : website(parsed)}\n`, user);
   // For trying the "ran out of room" path locally: "[sample: cut]" in the request stops the
   // answer part-way through app.js, as a real model can.
   if (/\[sample: cut\]/i.test(user)) {
@@ -1519,4 +1519,29 @@ export function sampleBuild(system: string, user: string): string | null {
     if (at > 0) return out.slice(0, at + 200);
   }
   return out;
+}
+
+/**
+ * The stand-in uses pictures the way a real builder would: the first one attached to the request
+ * (or, on a first build, the first one uploaded) goes into the hero, in place of the drawn art.
+ */
+function usePictures(out: string, user: string): string {
+  const attached =
+    /Attached to this request \(shown below\): (images\/[a-z0-9-]+\.(?:png|jpg|webp|gif))/.exec(user)?.[1];
+  if (!attached) return out;
+  const img = `<img class="photo" src="${attached}" alt="The photo you sent" style="display:block;width:100%;max-height:420px;object-fit:cover;border-radius:22px">`;
+  // Website: the hero's art (or beside the headline when there is none); phone app: the welcome card.
+  const lines = out.split('\n');
+  const art = lines.findIndex((l) => l.startsWith('<div class="visual'));
+  const plain = lines.findIndex(
+    (l, i) => l === '</div></div>' && lines[i - 1]?.startsWith('<div class="hero'),
+  );
+  let where = 'welcome card';
+  if (art >= 0 || plain >= 0) {
+    lines[art >= 0 ? art : plain] = `<div class="visual">${img}</div></div></div>`;
+    where = 'hero';
+  }
+  const web = lines.join('\n');
+  const done = where === 'hero' ? web : out.replace(/(<div class="hero"><small>)/, `${img}$1`);
+  return done.replace(/\n/, ` I used your photo in the ${where}.\n`);
 }
