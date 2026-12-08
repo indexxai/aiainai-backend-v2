@@ -30,7 +30,9 @@ import {
   validSlug,
   RESERVED,
   resolveFile,
+  entryOf,
   injectBase,
+  phoneFramePage,
   contentType,
 } from './apps.publish.js';
 import { PLAN_SYSTEM, fromPlanOutput, planOutputSchema, planPrompt, type Brief } from './apps.brief.js';
@@ -342,13 +344,18 @@ export class AppsService {
     handle: string,
     slug: string,
     rest: string,
-  ): Promise<{ body: string; type: string } | { missing: 'site' | 'file' }> {
+    /** The visitor asked for the phone app itself, not its frame (see phoneFramePage). */
+    inApp = true,
+  ): Promise<{ body: string; type: string; frame?: true } | { missing: 'site' | 'file' }> {
     const a = await this.apps
       .findOne({ publishedOwner: handle, publishedSlug: slug, deletedAt: null })
       .lean<Lean>();
     if (!a?.live) return { missing: 'site' };
     const file = resolveFile(a.live.files, rest);
     if (!file) return { missing: 'file' };
+    // A phone app's front door, opened on a computer: show it in a phone-sized frame.
+    if (a.kind === 'mobile' && !inApp && file.path === entryOf(a.live.files))
+      return { body: phoneFramePage(a.name, handle, slug), type: 'text/html; charset=utf-8', frame: true };
     const type = contentType(file.path);
     const body = type.startsWith('text/html') ? injectBase(file.content, handle, slug) : file.content;
     return { body, type };

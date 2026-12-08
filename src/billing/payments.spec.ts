@@ -203,6 +203,12 @@ describe('PaymentsService', () => {
       'Jack Personal, 1 month more',
       'Jack Personal, 1 month',
     ]);
+    // Each says until when it paid, and the credits each month.
+    expect(listed.items[0]).toMatchObject({
+      until: monthsAfter(first, 13).toISOString(),
+      monthlyCredits: 2000,
+    });
+    expect(listed.items[2]!.until).toBe(first.toISOString());
   });
 
   it('Free → a year of Plus for $500, with 7,500 credits each month', async () => {

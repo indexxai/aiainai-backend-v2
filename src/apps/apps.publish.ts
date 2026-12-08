@@ -167,6 +167,24 @@ export function sameFiles(a: AppFile[], b: AppFile[]): boolean {
 const esc = (s: string) =>
   s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
+/**
+ * A phone app opened on a computer: shown inside a phone-sized frame instead of stretched across
+ * the whole screen. Phones (and narrow windows) go straight to the app itself (`?app=1`).
+ */
+export function phoneFramePage(name: string, handle: string, slug: string): string {
+  const app = `/${handle}/${slug}?app=1`;
+  return (
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
+    `<title>${esc(name)}</title>` +
+    `<script>if(!window.matchMedia('(min-width: 700px)').matches)location.replace(${JSON.stringify(app)}+location.hash)</script>` +
+    `<style>html,body{margin:0;height:100%}body{display:grid;place-items:center;background:#0e0e10;font:14px/1.5 system-ui,sans-serif;color:#a1a1aa}` +
+    `main{display:flex;flex-direction:column;align-items:center;gap:14px;padding:24px}` +
+    `iframe{width:390px;height:844px;max-height:calc(100vh - 150px);border:12px solid #1c1c1f;border-radius:52px;background:#fff;box-shadow:0 30px 80px rgba(0,0,0,.5)}` +
+    `a{color:#e4e4e7}</style></head><body><main><iframe src="${esc(app)}" title="${esc(name)}"></iframe>` +
+    `<p>A phone app. Open this address on your phone to use it, or <a href="${esc(app)}">open it full size</a>.</p></main></body></html>`
+  );
+}
+
 /** A friendly page for an address nobody is using (or a site its owner took offline). */
 export function notFoundPage(what: string): string {
   return (
