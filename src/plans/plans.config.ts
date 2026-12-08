@@ -4,7 +4,7 @@ import type { Plan } from '../database/schemas/workspace.schema.js';
  * Plan limits from the Billing designs. These are defaults for a new database; once the
  * Admin plan editor exists, the stored values win.
  */
-/** Credits every account gets each month, whatever its plan (they expire at the month's end). */
+/** Free's credits each month (they expire at the month's end). */
 export const FREE_MONTHLY = 100;
 
 export const PLAN_LIMITS: Record<
@@ -12,15 +12,9 @@ export const PLAN_LIMITS: Record<
   { monthlyCredits: number; storageBytes: number; label: string; historyDays: number }
 > = {
   free: { monthlyCredits: FREE_MONTHLY, storageBytes: 1 * 1024 ** 3, label: 'Jack Free', historyDays: 7 },
-  // Paid plans are bought once: their credits come with the purchase (see PLAN_PRICES) and never
-  // expire. Every plan keeps Free's monthly allowance on top.
-  pro: {
-    monthlyCredits: FREE_MONTHLY,
-    storageBytes: 20 * 1024 ** 3,
-    label: 'Jack Personal',
-    historyDays: 90,
-  },
-  plus: { monthlyCredits: FREE_MONTHLY, storageBytes: 20 * 1024 ** 3, label: 'Jack Plus', historyDays: 90 },
+  // Paid plans (by the month or the year): their credits refill every month while paid up.
+  pro: { monthlyCredits: 2000, storageBytes: 20 * 1024 ** 3, label: 'Jack Personal', historyDays: 90 },
+  plus: { monthlyCredits: 7500, storageBytes: 20 * 1024 ** 3, label: 'Jack Plus', historyDays: 90 },
 };
 
 /** Higher plans include everything in lower ones. */

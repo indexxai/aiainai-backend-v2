@@ -92,7 +92,10 @@ import { MemoryModel } from './memory-model.js';
 
 export interface MemoryAppOptions {
   plan?: Plan;
-  /** Accounts start on a Personal month paid the old way, ending this many days from now. */
+  /**
+   * Accounts start on a paid month of `plan` (Personal if Free was asked for) ending this many
+   * days from now; zero or less: it ended that many days ago (back on Free).
+   */
   monthDays?: number;
   credits?: number;
   appUrl?: string;
@@ -189,11 +192,8 @@ export async function createMemoryApp(opts: MemoryAppOptions = {}): Promise<INes
     const ws = (await store.Workspace.create({
       name: `${user.name ?? 'My'}’s workspace`,
       ownerUserId: user.id,
-      plan: opts.monthDays ? 'pro' : plan,
-      ...(opts.monthDays ? { proUntil: new Date(Date.now() + opts.monthDays * 86_400_000) } : {}),
+      ...planFor(plan, opts.monthDays),
       kind: 'personal',
-      periodStart: new Date(),
-      periodEnd: periodEndFrom(new Date()),
     })) as { _id: Types.ObjectId };
     await store.UserProfile.create({
       userId: user.id,
@@ -332,4 +332,29 @@ export async function createMemoryApp(opts: MemoryAppOptions = {}): Promise<INes
   };
   models.providers.demoImageDelayMs = opts.demoImageDelayMs ?? 1500;
   return app;
+}
+
+/** A new test account's plan and month (see `monthDays`). */
+function planFor(plan: Plan, monthDays?: number) {
+  const now = Date.now();
+  if (monthDays === undefined)
+    return { plan, periodStart: new Date(now), periodEnd: periodEndFrom(new Date(now)) };
+  const paid = plan === 'free' ? 'pro' : plan;
+  const end = new Date(now + monthDays * 86_400_000);
+  if (monthDays <= 0)
+    return {
+      plan: 'free',
+      planEndedAt: end,
+      lastPlan: paid,
+      periodStart: end,
+      periodEnd: periodEndFrom(end),
+    };
+  return {
+    plan: paid,
+    proUntil: end,
+    planInterval: 'month',
+    planBoughtAt: new Date(end.getTime() - 30 * 86_400_000),
+    periodStart: new Date(end.getTime() - 30 * 86_400_000),
+    periodEnd: end,
+  };
 }

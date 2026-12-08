@@ -3645,7 +3645,7 @@
             }
           }
         },
-        "summary": "Start a one-time payment (credit top-up, or a plan bought for life); returns the Stripe page. A checkout for the same thing that is still open is returned instead (reused), unless fresh.",
+        "summary": "Start a one-time payment (credit top-up, or a month or a year of a plan); returns the Stripe page. A checkout for the same thing that is still open is returned instead (reused), unless fresh.",
         "tags": [
           "billing"
         ]
@@ -4970,6 +4970,25 @@
           "emailVerified"
         ]
       },
+      "MeEndedPlanDto": {
+        "type": "object",
+        "properties": {
+          "plan": {
+            "type": "string",
+            "enum": [
+              "pro",
+              "plus"
+            ]
+          },
+          "at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "plan",
+          "at"
+        ]
+      },
       "MeWorkspaceDto": {
         "type": "object",
         "properties": {
@@ -4990,13 +5009,30 @@
           "periodEnd": {
             "type": "string",
             "description": "When plan credits reset"
+          },
+          "paidUntil": {
+            "type": "string",
+            "nullable": true,
+            "description": "The paid plan is paid up to here; it does not renew by itself (null: Free or given by hand)"
+          },
+          "endedPlan": {
+            "nullable": true,
+            "description": "A paid plan that ran out in the last 14 days",
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MeEndedPlanDto"
+              }
+            ]
           }
         },
         "required": [
           "id",
           "name",
           "plan",
-          "periodEnd"
+          "periodEnd",
+          "paidUntil",
+          "endedPlan"
         ]
       },
       "MeCreditsDto": {
@@ -8249,6 +8285,30 @@
           "nextCursor"
         ]
       },
+      "EndedPlanDto": {
+        "type": "object",
+        "properties": {
+          "plan": {
+            "type": "string",
+            "enum": [
+              "pro",
+              "plus"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "example": "Jack Personal"
+          },
+          "at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "plan",
+          "label",
+          "at"
+        ]
+      },
       "PlanInfoDto": {
         "type": "object",
         "properties": {
@@ -8266,7 +8326,7 @@
           },
           "monthlyCredits": {
             "type": "number",
-            "description": "Credits every account gets each month (they expire at the month’s end)"
+            "description": "Plan credits each month (unused ones expire at the month’s end)"
           },
           "periodStart": {
             "type": "string"
@@ -8278,12 +8338,31 @@
           "paidUntil": {
             "type": "string",
             "nullable": true,
-            "description": "A Personal month paid the old way ends at this moment; null for plans bought for life"
+            "description": "The paid plan is paid up to this moment and then goes back to Free unless paid again (null: Free, or given by hand)"
+          },
+          "interval": {
+            "type": "string",
+            "enum": [
+              "month",
+              "year"
+            ],
+            "nullable": true,
+            "description": "How the plan was last bought"
           },
           "boughtAt": {
             "type": "string",
             "nullable": true,
-            "description": "When the paid plan was bought"
+            "description": "When the current paid term started"
+          },
+          "ended": {
+            "nullable": true,
+            "description": "A paid plan that ran out in the last 30 days",
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EndedPlanDto"
+              }
+            ]
           }
         },
         "required": [
@@ -8293,7 +8372,9 @@
           "periodStart",
           "periodEnd",
           "paidUntil",
-          "boughtAt"
+          "interval",
+          "boughtAt",
+          "ended"
         ]
       },
       "CreditsInfoDto": {
@@ -8373,25 +8454,48 @@
             "type": "string",
             "example": "Jack Plus"
           },
+          "interval": {
+            "type": "string",
+            "enum": [
+              "month",
+              "year"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "buy",
+              "renew",
+              "upgrade"
+            ],
+            "description": "A new term from today, one more term after the one paid for, or Personal → Plus for the time left"
+          },
           "cents": {
             "type": "number",
-            "description": "What it costs this account now, in US cents (an upgrade pays the difference)"
+            "description": "What it costs this account now, in US cents (an upgrade pays the difference for the time left)"
           },
           "credits": {
             "type": "number",
-            "description": "Credits it adds"
+            "description": "Credits added right away"
           },
-          "upgrade": {
-            "type": "boolean",
-            "description": "From a lower paid plan"
+          "monthlyCredits": {
+            "type": "number",
+            "description": "Credits each month while the plan is paid up"
+          },
+          "until": {
+            "type": "string",
+            "description": "Paid up to here afterwards"
           }
         },
         "required": [
           "plan",
           "label",
+          "interval",
+          "kind",
           "cents",
           "credits",
-          "upgrade"
+          "monthlyCredits",
+          "until"
         ]
       },
       "BillingSummaryDto": {
@@ -8418,7 +8522,7 @@
             "description": "Credits used this period"
           },
           "offers": {
-            "description": "Plans this account can buy, cheapest first",
+            "description": "What this account can buy: Personal then Plus, month then year",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/PlanOfferDto"
@@ -8620,7 +8724,15 @@
               "pro",
               "plus"
             ],
-            "description": "Plans: the plan to buy (for life)"
+            "description": "Plans: the plan to buy"
+          },
+          "interval": {
+            "type": "string",
+            "enum": [
+              "month",
+              "year"
+            ],
+            "description": "Plans: a month or a year (an upgrade is always for the rest of the current term)"
           },
           "fresh": {
             "type": "boolean",
@@ -8694,6 +8806,11 @@
             ],
             "description": "The plan the account is on now"
           },
+          "paidUntil": {
+            "type": "string",
+            "nullable": true,
+            "description": "The plan is paid up to here (null: Free, or given by hand)"
+          },
           "receiptUrl": {
             "type": "string",
             "nullable": true
@@ -8711,6 +8828,7 @@
           "credits",
           "amountCents",
           "plan",
+          "paidUntil",
           "receiptUrl",
           "note"
         ]

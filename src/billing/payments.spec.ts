@@ -7,21 +7,87 @@ import { WorkspaceSchema, type Workspace } from '../database/schemas/workspace.s
 import { FakeCredits } from '../testing/fake-credits.js';
 import { MemoryModel } from '../testing/memory-model.js';
 import { SampleCheckout, StripeCheckout } from './checkout.js';
-import { monthlyPaidUntil, planForPeriod, quotePlan } from './payments.logic.js';
+import { monthlyPaidUntil, planForPeriod, planOffers, quotePlan } from './payments.logic.js';
+import { monthsAfter } from '../plans/plans.config.js';
 import { PaymentsService } from './payments.service.js';
 
+const DAY = 86_400_000;
+const NOW = new Date('2026-12-08T12:00:00Z');
+const free = {
+  plan: 'free' as const,
+  proUntil: null,
+  periodStart: NOW,
+  periodEnd: new Date(NOW.getTime() + 30 * DAY),
+};
+/** On a paid plan with `left` days of a 30-day month (and of the term) to go. */
+const on = (plan: 'pro' | 'plus', left: number, interval: 'month' | 'year' = 'month', termLeft = left) => ({
+  plan,
+  planInterval: interval,
+  proUntil: new Date(NOW.getTime() + termLeft * DAY),
+  periodStart: new Date(NOW.getTime() - (30 - left) * DAY),
+  periodEnd: new Date(NOW.getTime() + left * DAY),
+});
+
 describe('plan prices (logic)', () => {
-  it('charges the full price from Free and the difference for an upgrade', () => {
-    expect(quotePlan('free', 'pro')).toMatchObject({ cents: 2000, credits: 2000, upgrade: false });
-    expect(quotePlan('free', 'plus')).toMatchObject({ cents: 5000, credits: 7500, upgrade: false });
-    expect(quotePlan('pro', 'plus')).toMatchObject({
-      cents: 3000,
-      credits: 5500,
-      upgrade: true,
-      from: 'pro',
+  it('a month or a year from Free, starting today', () => {
+    expect(quotePlan(free, 'pro', 'month', NOW)).toMatchObject({
+      kind: 'buy',
+      cents: 2000,
+      credits: 2000,
+      until: new Date('2027-01-08T12:00:00Z'),
     });
-    expect(quotePlan('pro', 'pro')).toBeNull();
-    expect(quotePlan('plus', 'pro')).toBeNull();
+    expect(quotePlan(free, 'pro', 'year', NOW)).toMatchObject({ kind: 'buy', cents: 20000, credits: 2000 });
+    expect(quotePlan(free, 'plus', 'month', NOW)).toMatchObject({ cents: 5000, credits: 7500 });
+    expect(quotePlan(free, 'plus', 'year', NOW)).toMatchObject({
+      cents: 50000,
+      until: new Date('2027-12-08T12:00:00Z'),
+    });
+    // A plan that ran out counts as Free.
+    expect(quotePlan(on('pro', -1), 'pro', 'month', NOW)).toMatchObject({ kind: 'buy', cents: 2000 });
+  });
+
+  it('paying again on the same plan adds a term after the one paid for', () => {
+    expect(quotePlan(on('pro', 10), 'pro', 'month', NOW)).toMatchObject({
+      kind: 'renew',
+      cents: 2000,
+      credits: 0,
+      until: new Date('2027-01-18T12:00:00Z'),
+    });
+    expect(quotePlan(on('pro', 10), 'pro', 'year', NOW)).toMatchObject({ kind: 'renew', cents: 20000 });
+  });
+
+  it('Personal → Plus pays the difference for the time left, on the same term', () => {
+    // Half a month left: half of the $30 a month difference, half of the 5,500 extra credits.
+    expect(quotePlan(on('pro', 15), 'plus', 'month', NOW)).toMatchObject({
+      kind: 'upgrade',
+      interval: 'month',
+      cents: 1500,
+      credits: 2750,
+      until: new Date(NOW.getTime() + 15 * DAY),
+    });
+    // A year of Personal with 73 days left: $300 a year difference × 73/365 = $60.
+    expect(quotePlan(on('pro', 15, 'year', 73), 'plus', 'year', NOW)).toMatchObject({
+      kind: 'upgrade',
+      interval: 'year',
+      cents: 6000,
+    });
+    // Almost nothing left still costs $1 (the least Stripe takes).
+    expect(quotePlan(on('pro', 0.01), 'plus', 'month', NOW)!.cents).toBe(100);
+  });
+
+  it('can’t buy less than they have, or pay for a plan given by hand', () => {
+    expect(quotePlan(on('plus', 10), 'pro', 'month', NOW)).toBeNull();
+    expect(quotePlan({ ...on('plus', 10), proUntil: null }, 'plus', 'month', NOW)).toBeNull();
+    expect(planOffers(on('plus', 10), NOW).map((o) => `${o.plan}/${o.interval}/${o.kind}`)).toEqual([
+      'plus/month/renew',
+      'plus/year/renew',
+    ]);
+    expect(planOffers(on('pro', 10), NOW).map((o) => `${o.plan}/${o.interval}/${o.kind}`)).toEqual([
+      'pro/month/renew',
+      'pro/year/renew',
+      'plus/month/upgrade',
+    ]);
+    expect(planOffers(free, NOW)).toHaveLength(4);
   });
 
   it('works out when an old monthly plan ends from its payments', () => {
@@ -33,10 +99,11 @@ describe('plan prices (logic)', () => {
     );
   });
 
-  it('keeps a bought plan for life; only old monthly payments end', () => {
+  it('a paid plan ends when what was paid for ends; one given by hand stays', () => {
     const later = new Date('2030-01-01T00:00:00Z');
     expect(planForPeriod({ plan: 'plus', proUntil: null }, later)).toBe('plus');
     expect(planForPeriod({ plan: 'pro', proUntil: new Date('2026-01-01T00:00:00Z') }, later)).toBe('free');
+    expect(planForPeriod({ plan: 'pro', proUntil: new Date('2031-01-01T00:00:00Z') }, later)).toBe('pro');
   });
 });
 
@@ -95,69 +162,132 @@ describe('PaymentsService', () => {
     expect(listed.items[0]!.receiptUrl).toContain('sample-receipt');
   });
 
-  it('Free → Personal for life with 2,000 credits; Free’s monthly credits stay', async () => {
+  it('Free → a month of Personal: 2,000 credits now, and it ends a month later', async () => {
     const { svc, pay, doc, plain, balance, open } = await setup();
-    const r = await svc.confirm(await doc(), await pay({ kind: 'plan', plan: 'pro' }));
+    const before = Date.now();
+    const r = await svc.confirm(await doc(), await pay({ kind: 'plan', plan: 'pro', interval: 'month' }));
     expect(r).toMatchObject({ status: 'paid', plan: 'pro', credits: 2000, amountCents: 2000 });
     const ws = await plain();
-    expect(ws.plan).toBe('pro');
-    expect(ws.proUntil).toBeNull();
-    expect(ws.planBoughtAt).toBeInstanceOf(Date);
-    expect(await balance()).toBe(2100);
-    // Buying it again is refused before any payment page opens.
-    await expect(open({ kind: 'plan', plan: 'pro' })).rejects.toMatchObject({
-      code: 'conflict',
-      details: { reason: 'already_owned' },
-    });
+    expect(ws).toMatchObject({ plan: 'pro', planInterval: 'month' });
+    const until = ws.proUntil!.getTime();
+    expect(until).toBeGreaterThanOrEqual(monthsAfter(new Date(before), 1).getTime());
+    expect(until).toBeLessThan(monthsAfter(new Date(before + 60_000), 1).getTime());
+    // The month of credits starts today too.
+    expect(ws.periodEnd.getTime()).toBe(until);
+    // Free's leftovers end with Free's month, as at every reset.
+    expect(await balance()).toBe(2000);
+    // Personal can't be bought while on Plus; Personal again is one more month.
+    const again = await open({ kind: 'plan', plan: 'pro', interval: 'month' });
+    expect(again.reused).toBe(false);
   });
 
-  it('Personal → Plus costs the $30 difference and adds 5,500 credits', async () => {
-    const { svc, pay, doc, plain, balance, row, checkout } = await setup();
-    await svc.confirm(await doc(), await pay({ kind: 'plan', plan: 'pro' }));
-    const id = await pay({ kind: 'plan', plan: 'plus' });
-    expect((await checkout.retrieve(id)).amountCents).toBe(3000);
-    const r = await svc.confirm(await doc(), id);
-    expect(r).toMatchObject({ status: 'paid', plan: 'plus', credits: 5500 });
-    expect((await plain()).plan).toBe('plus');
-    expect(await balance()).toBe(100 + 2000 + 5500);
-    expect((await row(id)).fromPlan).toBe('pro');
+  it('paying again adds a month or a year after the one paid for, with no credits now', async () => {
+    const { svc, pay, doc, plain, balance, checkout } = await setup();
+    await svc.confirm(await doc(), await pay({ kind: 'plan', plan: 'pro', interval: 'month' }));
+    const first = (await plain()).proUntil!;
+    const month = await pay({ kind: 'plan', plan: 'pro', interval: 'month' });
+    expect((await svc.confirm(await doc(), month)).credits).toBe(0);
+    expect((await plain()).proUntil).toEqual(monthsAfter(first, 1));
+    const year = await pay({ kind: 'plan', plan: 'pro', interval: 'year' });
+    expect((await checkout.retrieve(year)).amountCents).toBe(20000);
+    await svc.confirm(await doc(), year);
+    expect(await plain()).toMatchObject({
+      plan: 'pro',
+      planInterval: 'year',
+      proUntil: monthsAfter(first, 13),
+    });
+    expect(await balance()).toBe(2000);
     const listed = await svc.list(await doc());
-    expect(listed.items.map((i) => i.item)).toEqual(['Upgrade to Jack Plus', 'Jack Personal, plan for life']);
+    expect(listed.items.map((i) => i.item)).toEqual([
+      'Jack Personal, 1 year more',
+      'Jack Personal, 1 month more',
+      'Jack Personal, 1 month',
+    ]);
+  });
+
+  it('Free → a year of Plus for $500, with 7,500 credits each month', async () => {
+    const { svc, pay, doc, plain, balance, checkout } = await setup();
+    const id = await pay({ kind: 'plan', plan: 'plus', interval: 'year' });
+    const s = checkout.sessions.get(id)!;
+    expect(s.amountCents).toBe(50000);
+    expect(s.description).toContain('7,500 credits now and every month, until');
+    await svc.confirm(await doc(), id);
+    const ws = await plain();
+    expect(ws).toMatchObject({ plan: 'plus', planInterval: 'year' });
+    expect(ws.proUntil).toEqual(monthsAfter(ws.planBoughtAt!, 12));
+    expect(await balance()).toBe(7500);
+    // Personal is part of Plus: not for sale now.
+    await expect(
+      svc.start(await doc(), { id: 'u1' }, { kind: 'plan', plan: 'pro', interval: 'month' }, 'http://app'),
+    ).rejects.toMatchObject({ code: 'conflict', details: { reason: 'already_owned' } });
+  });
+
+  it('Personal → Plus pays the difference for the time left and adds that part of the credits', async () => {
+    const { svc, pay, doc, plain, balance, row, checkout, workspaces, ws } = await setup();
+    await svc.confirm(await doc(), await pay({ kind: 'plan', plan: 'pro', interval: 'month' }));
+    // Half the month (and the plan) left.
+    const now = Date.now();
+    const end = new Date(now + 15 * DAY);
+    await workspaces.updateOne(
+      { _id: ws._id },
+      { $set: { proUntil: end, periodStart: new Date(now - 15 * DAY), periodEnd: end } },
+    );
+    const id = await pay({ kind: 'plan', plan: 'plus', interval: 'month' });
+    expect((await checkout.retrieve(id)).amountCents).toBe(1500);
+    const r = await svc.confirm(await doc(), id);
+    expect(r).toMatchObject({ status: 'paid', plan: 'plus', credits: 2750 });
+    // Same end date: Plus until Personal would have ended.
+    expect(await plain()).toMatchObject({ plan: 'plus', proUntil: end, planInterval: 'month' });
+    expect(await balance()).toBe(2000 + 2750);
+    expect(await row(id)).toMatchObject({ fromPlan: 'pro', planKind: 'upgrade', appliedAs: 'upgrade' });
+    expect((await svc.list(await doc())).items[0]!.item).toBe('Upgrade to Jack Plus');
   });
 
   it('a second click goes back to the open checkout; “start over” closes it', async () => {
     const { open, row, checkout } = await setup();
-    const a = await open({ kind: 'plan', plan: 'plus' });
-    const b = await open({ kind: 'plan', plan: 'plus' });
+    const body = { kind: 'plan', plan: 'plus', interval: 'month' } as const;
+    const a = await open(body);
+    const b = await open(body);
     expect([a.reused, b.reused]).toEqual([false, true]);
     expect(b.id).toBe(a.id);
-    const c = await open({ kind: 'plan', plan: 'plus' }, true);
+    // A year is a different thing to pay for.
+    expect((await open({ ...body, interval: 'year' })).reused).toBe(false);
+    const c = await open(body, true);
     expect(c.reused).toBe(false);
     expect(c.id).not.toBe(a.id);
     expect((await row(a.id)).status).toBe('expired');
     expect((await checkout.retrieve(a.id)).open).toBe(false);
   });
 
-  it('refunds a second payment for a plan they already have, at once', async () => {
-    const { svc, open, doc, balance, row, checkout } = await setup();
-    // Two tabs: both checkouts were opened while still on Free.
-    const first = await open({ kind: 'plan', plan: 'pro' });
-    const second = await open({ kind: 'plan', plan: 'pro' }, true);
+  it('two tabs paying for a month each: the second adds a month; a stale upgrade is refunded', async () => {
+    const { svc, open, doc, balance, row, checkout, plain, pay } = await setup();
+    const body = { kind: 'plan', plan: 'pro', interval: 'month' } as const;
+    const first = await open(body);
+    const second = await open(body, true);
     checkout.sessions.get(first.id)!.open = true; // the first tab is still on Stripe's page
     checkout.act(first.id, 'pay');
     checkout.act(second.id, 'pay');
     await svc.confirm(await doc(), first.id);
-    const r = await svc.confirm(await doc(), second.id);
+    const until = (await plain()).proUntil!;
+    expect((await svc.confirm(await doc(), second.id)).status).toBe('paid');
+    expect((await plain()).proUntil).toEqual(monthsAfter(until, 1));
+    expect(await balance()).toBe(2000);
+
+    // An upgrade quoted for a term that has since been extended: refunded at once.
+    const up = await open({ kind: 'plan', plan: 'plus', interval: 'month' });
+    await svc.confirm(await doc(), await pay(body));
+    checkout.act(up.id, 'pay');
+    const r = await svc.confirm(await doc(), up.id);
     expect(r.status).toBe('refunded');
-    expect(r.note).toBe('You already had Jack Personal, so we refunded this payment.');
-    expect(checkout.refunds).toEqual([checkout.sessions.get(second.id)!.paymentIntentId]);
-    expect(await balance()).toBe(2100);
-    expect((await row(second.id)).applied).toBe(false);
+    expect(r.note).toBe('Your plan changed while you were paying, so we refunded this payment.');
+    expect(checkout.refunds).toEqual([checkout.sessions.get(up.id)!.paymentIntentId]);
+    expect((await row(up.id)).applied).toBe(false);
+    expect((await plain()).plan).toBe('pro');
   });
 
   it('leaving Stripe without paying changes nothing and isn’t listed', async () => {
     const { svc, open, doc, plain, checkout } = await setup();
-    const { id } = await open({ kind: 'plan', plan: 'pro' });
+    const { id } = await open({ kind: 'plan', plan: 'pro', interval: 'month' });
     expect(checkout.act(id, 'cancel')).toBe('http://app/settings/billing/plans?checkout=cancelled');
     expect(checkout.act(id, 'decline')).toBeNull();
     expect((await svc.confirm(await doc(), id)).status).toBe('pending');
@@ -167,29 +297,54 @@ describe('PaymentsService', () => {
     expect((await svc.list(await doc())).items).toEqual([]);
   });
 
-  it('a full refund of a plan goes back to the plan before and takes the unused credits', async () => {
+  it('refunds take back what each payment gave', async () => {
     const { svc, pay, doc, plain, balance, row, credits, ws } = await setup();
-    const pro = await pay({ kind: 'plan', plan: 'pro' });
+    const pro = await pay({ kind: 'plan', plan: 'pro', interval: 'month' });
     await svc.confirm(await doc(), pro);
-    const plus = await pay({ kind: 'plan', plan: 'plus' });
+    const first = (await plain()).proUntil!;
+    const more = await pay({ kind: 'plan', plan: 'pro', interval: 'year' });
+    await svc.confirm(await doc(), more);
+    const plus = await pay({ kind: 'plan', plan: 'plus', interval: 'year' });
+    const plusCents = (await row(plus)).amountCents;
     await svc.confirm(await doc(), plus);
-    // Spend some, then the upgrade is refunded: back to Personal, 5,500 taken back where possible.
-    const h = await credits.hold({ workspaceId: ws._id, amount: 3000 });
-    await credits.settle({ holdId: h.holdId, actual: 3000 });
-    const pi = (await row(plus)).paymentIntentId!;
-    await svc.refunded({ paymentIntentId: pi, amountCents: 3000, refundedCents: 3000 });
-    expect((await plain()).plan).toBe('pro');
-    expect(await balance()).toBe(0);
+    const upgraded = await balance();
+    expect(upgraded).toBeGreaterThan(2000);
+    const refund = async (id: string) => {
+      const p = await row(id);
+      await svc.refunded({
+        paymentIntentId: p.paymentIntentId!,
+        amountCents: p.amountCents,
+        refundedCents: p.amountCents,
+      });
+    };
+    // The upgrade: back to Personal, its extra credits taken back.
+    await refund(plus);
+    expect(await plain()).toMatchObject({ plan: 'pro', proUntil: monthsAfter(first, 12) });
+    expect(await balance()).toBe(2000);
     expect((await row(plus)).status).toBe('refunded');
-    expect((await svc.list(await doc())).items[0]).toMatchObject({ status: 'refunded' });
+    expect(plusCents).toBeGreaterThan(0);
+    // The extra year comes off the end.
+    await refund(more);
+    expect(await plain()).toMatchObject({ plan: 'pro', proUntil: first });
+    // The first month: nothing paid left, back to Free; this month's plan credits end.
+    const h = await credits.hold({ workspaceId: ws._id, amount: 500 });
+    await credits.settle({ holdId: h.holdId, actual: 500 });
+    await refund(pro);
+    expect((await plain()).plan).toBe('free');
+    expect(await balance()).toBe(0);
     // The same webhook again changes nothing.
-    await svc.refunded({ paymentIntentId: pi, amountCents: 3000, refundedCents: 3000 });
-    expect((await plain()).plan).toBe('pro');
+    await refund(pro);
+    expect((await plain()).plan).toBe('free');
+    expect((await svc.list(await doc())).items.map((i) => i.status)).toEqual([
+      'refunded',
+      'refunded',
+      'refunded',
+    ]);
   });
 
   it('a partial refund only notes it', async () => {
     const { svc, pay, doc, plain, balance, row } = await setup();
-    const id = await pay({ kind: 'plan', plan: 'pro' });
+    const id = await pay({ kind: 'plan', plan: 'pro', interval: 'month' });
     await svc.confirm(await doc(), id);
     await svc.refunded({
       paymentIntentId: (await row(id)).paymentIntentId!,
@@ -197,7 +352,7 @@ describe('PaymentsService', () => {
       refundedCents: 500,
     });
     expect((await plain()).plan).toBe('pro');
-    expect(await balance()).toBe(2100);
+    expect(await balance()).toBe(2000);
     expect((await svc.list(await doc())).items[0]).toMatchObject({
       status: 'partly_refunded',
       note: '$5 of this payment was refunded.',
@@ -206,22 +361,23 @@ describe('PaymentsService', () => {
 
   it('a bank dispute pauses the plan; won gives it back, lost keeps it off', async () => {
     const { svc, pay, doc, plain, balance, row } = await setup();
-    const id = await pay({ kind: 'plan', plan: 'pro' });
+    const id = await pay({ kind: 'plan', plan: 'pro', interval: 'month' });
     await svc.confirm(await doc(), id);
     const pi = (await row(id)).paymentIntentId!;
     await svc.disputed({ paymentIntentId: pi, disputeId: 'dp_1', state: 'open' });
     expect((await plain()).plan).toBe('free');
-    expect(await balance()).toBe(100);
+    expect(await balance()).toBe(0);
     expect((await svc.list(await doc())).items[0]!.status).toBe('disputed');
     // A late copy of the "paid" webhook doesn't undo the pause.
     await svc.fulfill(await (svc as unknown as { checkout: SampleCheckout }).checkout.retrieve(id));
     expect((await plain()).plan).toBe('free');
     await svc.disputed({ paymentIntentId: pi, disputeId: 'dp_1', state: 'won' });
     expect((await plain()).plan).toBe('pro');
-    expect(await balance()).toBe(2100);
+    expect(await balance()).toBe(2000);
 
-    const id2 = await pay({ kind: 'plan', plan: 'plus' });
+    const id2 = await pay({ kind: 'plan', plan: 'plus', interval: 'month' });
     await svc.confirm(await doc(), id2);
+    expect((await plain()).plan).toBe('plus');
     const pi2 = (await row(id2)).paymentIntentId!;
     await svc.disputed({ paymentIntentId: pi2, disputeId: 'dp_2', state: 'open' });
     await svc.disputed({ paymentIntentId: pi2, disputeId: 'dp_2', state: 'lost' });
@@ -293,29 +449,63 @@ describe('PaymentsService', () => {
     expect(await svc.restoreMonthlyExpiry(now)).toBe(0);
   });
 
-  it('someone on a Personal month paid the old way can keep Personal for life for the full $20', async () => {
+  it('plans bought for life (sold briefly) become a month from the day they were bought', async () => {
+    const { svc, workspaces } = await setup();
+    const bought = new Date('2026-12-01T10:00:00Z');
+    const a = (await workspaces.create({
+      name: 'a',
+      ownerUserId: 'a',
+      plan: 'plus',
+      proUntil: null,
+      planBoughtAt: bought,
+    })) as { _id: Types.ObjectId };
+    // Given by hand (no purchase date): left alone.
+    const b = (await workspaces.create({ name: 'b', ownerUserId: 'b', plan: 'pro', proUntil: null })) as {
+      _id: Types.ObjectId;
+    };
+    expect(await svc.endLifetimePlans()).toBe(1);
+    const get = async (id: Types.ObjectId) => (await workspaces.findById(id).lean()) as unknown as Workspace;
+    expect(await get(a._id)).toMatchObject({
+      plan: 'plus',
+      planInterval: 'month',
+      proUntil: new Date('2027-01-01T10:00:00Z'),
+    });
+    expect(await get(b._id)).toMatchObject({ plan: 'pro', proUntil: null });
+    expect(await svc.endLifetimePlans()).toBe(0);
+  });
+
+  it('someone on a Personal month paid the old way can pay for another month', async () => {
     const { svc, workspaces, ws, pay, doc, plain, checkout, balance } = await setup();
     const until = new Date(Date.now() + 10 * 86_400_000);
     await workspaces.updateOne({ _id: ws._id }, { $set: { plan: 'pro', proUntil: until } });
-    const id = await pay({ kind: 'plan', plan: 'pro' });
+    const id = await pay({ kind: 'plan', plan: 'pro', interval: 'month' });
     expect((await checkout.retrieve(id)).amountCents).toBe(2000);
     const r = await svc.confirm(await doc(), id);
-    expect(r).toMatchObject({ status: 'paid', plan: 'pro', credits: 2000 });
-    expect(await plain()).toMatchObject({ plan: 'pro', proUntil: null });
-    expect(await balance()).toBe(2100);
+    expect(r).toMatchObject({ status: 'paid', plan: 'pro', credits: 0 });
+    expect(await plain()).toMatchObject({ plan: 'pro', proUntil: monthsAfter(until, 1) });
+    expect(await balance()).toBe(100);
   });
 
   it('ignores a session whose amount does not match the price', async () => {
-    const { svc, ws, balance } = await setup();
+    const { svc, ws, balance, workspaces } = await setup();
     await svc.fulfill({
       id: 'sample_x1234',
       paid: true,
       open: false,
       amountCents: 1,
       currency: 'usd',
-      metadata: { workspaceId: ws._id.toHexString(), kind: 'plan', product: 'plus', fromPlan: 'pro' },
+      metadata: {
+        workspaceId: ws._id.toHexString(),
+        kind: 'plan',
+        product: 'plus',
+        fromPlan: 'free',
+        interval: 'month',
+        planKind: 'buy',
+        cents: '1',
+      },
     });
     expect(await balance()).toBe(100);
+    expect((await workspaces.findById(ws._id).lean())?.plan).toBe('free');
   });
 
   it('comes back to the project it was paid from', async () => {

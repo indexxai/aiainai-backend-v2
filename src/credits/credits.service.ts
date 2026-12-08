@@ -258,11 +258,19 @@ export class CreditsService {
   }
 
   /**
-   * Take back bought credits after a refund or a bank dispute: up to `amount`, from the
-   * top-up bucket only, and never below zero (credits already used are not charged back).
+   * Take back credits after a refund or a bank dispute: up to `amount`, from one bucket (bought
+   * credits by default), and never below zero (credits already used are not charged back).
    * Returns how many were taken.
    */
-  async revoke(input: { workspaceId: Id; amount: number; key: string; reason: string }): Promise<number> {
+  async revoke(input: {
+    workspaceId: Id;
+    amount: number;
+    key: string;
+    reason: string;
+    /** Bought credits (default), or this month's plan credits. */
+    bucket?: 'topup' | 'plan';
+  }): Promise<number> {
+    const bucket = input.bucket ?? 'topup';
     assertCredits(input.amount);
     const ws = oid(input.workspaceId);
     for (let attempt = 0; ; attempt++) {
@@ -270,11 +278,11 @@ export class CreditsService {
         return await this.tx(async (session) => {
           if (await this.seen(ws, input.key, session)) return 0;
           const acc = await this.accounts.findOne({ workspaceId: ws }, null, { session }).lean();
-          const take = Math.min(input.amount, acc?.topup ?? 0);
+          const take = Math.min(input.amount, acc?.[bucket] ?? 0);
           if (take > 0) {
             const updated = await this.accounts.findOneAndUpdate(
-              { workspaceId: ws, topup: { $gte: take } },
-              { $inc: { topup: -take } },
+              { workspaceId: ws, [bucket]: { $gte: take } },
+              { $inc: { [bucket]: -take } },
               { session },
             );
             if (!updated)
@@ -285,7 +293,7 @@ export class CreditsService {
             {
               workspaceId: ws,
               type: 'adjustment',
-              bucket: 'topup',
+              bucket,
               amount: -take,
               idempotencyKey: input.key,
               reason: input.reason,

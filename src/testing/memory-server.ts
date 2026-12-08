@@ -7,7 +7,7 @@ import { createMemoryApp } from './memory-app.js';
  * (and written to CODES_FILE as JSON when set). Everything is lost on restart.
  *
  * Env: OPENAI_API_KEY, ANTHROPIC_API_KEY or OPENROUTER_API_KEY (real models instead of the stand-in; Claude
- * Sonnet for Websites & apps), OPENAI_GPT_MODEL (gpt-4o), OPENROUTER_SONNET_MODEL (anthropic/claude-sonnet-5.5), PORT (4000), FAKE_PLAN (free|pro|plus), FAKE_MONTH_DAYS (start on an old-style Personal month ending in N days), FAKE_CREDITS (100), DEMO_DELAY_MS (30), DEMO_IMAGE_DELAY_MS (1500), CODES_FILE.
+ * Sonnet for Websites & apps), OPENAI_GPT_MODEL (gpt-4o), OPENROUTER_SONNET_MODEL (anthropic/claude-sonnet-5.5), PORT (4000), FAKE_PLAN (free|pro|plus), FAKE_MONTH_DAYS (start on a paid month of FAKE_PLAN, Personal if free, ending in N days; 0 or less: it ended), FAKE_CREDITS (100), DEMO_DELAY_MS (30), DEMO_IMAGE_DELAY_MS (1500), CODES_FILE.
  */
 const codes: Record<string, string> = {};
 const app = await createMemoryApp({

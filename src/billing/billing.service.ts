@@ -4,12 +4,12 @@ import { Types, type Model } from 'mongoose';
 import { CreditEntry, type EntryType } from '../credits/credit.schema.js';
 import { CreditsService } from '../credits/credits.service.js';
 import { UsageEvent } from '../database/schemas/usage-event.schema.js';
-import type { Plan } from '../database/schemas/workspace.schema.js';
+import type { Plan, PlanInterval } from '../database/schemas/workspace.schema.js';
 import { ModelsService } from '../models/models.service.js';
 import { PLAN_LIMITS } from '../plans/plans.config.js';
 import type { BillingSummaryDto, HistoryDto, HistoryItemDto } from './billing.dto.js';
 import { CHECKOUT, type Checkout } from './checkout.js';
-import { PAID_PLANS, ownedPlan, quotePlan } from './payments.logic.js';
+import { planOffers } from './payments.logic.js';
 
 export const TOOL_LABELS: Record<string, string> = {
   chat: 'AI Chat',
@@ -30,8 +30,14 @@ interface WorkspaceLike {
   periodStart: Date;
   periodEnd: Date;
   proUntil?: Date | null;
+  planInterval?: PlanInterval | null;
   planBoughtAt?: Date | null;
+  planEndedAt?: Date | null;
+  lastPlan?: string | null;
 }
+
+/** How long after a paid plan ran out the Billing page still says so. */
+const ENDED_SHOWN_MS = 30 * 86_400_000;
 
 type UsageRow = UsageEvent & { _id: Types.ObjectId; createdAt: Date };
 type EntryRow = CreditEntry & { _id: Types.ObjectId; createdAt: Date };
@@ -67,17 +73,34 @@ export class BillingService {
         monthlyCredits: limits.monthlyCredits,
         periodStart: ws.periodStart.toISOString(),
         periodEnd: ws.periodEnd.toISOString(),
-        // A Personal month paid the old way: when it ends (plans bought now are for life: null).
-        paidUntil: ws.plan === 'pro' && ws.proUntil ? new Date(ws.proUntil).toISOString() : null,
+        // Paid up to here; nothing renews by itself (null: Free, or a plan given by hand).
+        paidUntil: ws.plan !== 'free' && ws.proUntil ? new Date(ws.proUntil).toISOString() : null,
+        interval: ws.plan !== 'free' && ws.proUntil ? (ws.planInterval ?? 'month') : null,
         boughtAt: ws.plan !== 'free' && ws.planBoughtAt ? new Date(ws.planBoughtAt).toISOString() : null,
+        // A paid plan that ran out recently (the "Your plan ended" reminder).
+        ended:
+          ws.plan === 'free' &&
+          ws.planEndedAt &&
+          ws.lastPlan &&
+          Date.now() - new Date(ws.planEndedAt).getTime() < ENDED_SHOWN_MS
+            ? {
+                plan: ws.lastPlan as 'pro' | 'plus',
+                label: PLAN_LIMITS[ws.lastPlan as Plan]?.label ?? 'Plan',
+                at: new Date(ws.planEndedAt).toISOString(),
+              }
+            : null,
       },
-      // What this account can buy: the full price from Free, the difference from a lower plan.
-      offers: PAID_PLANS.flatMap((p) => {
-        const q = quotePlan(ownedPlan(ws), p);
-        return q
-          ? [{ plan: p, label: PLAN_LIMITS[p].label, cents: q.cents, credits: q.credits, upgrade: q.upgrade }]
-          : [];
-      }),
+      // What this account can buy now: a new month or year, one more, or an upgrade for the time left.
+      offers: planOffers(ws).map((q) => ({
+        plan: q.plan,
+        label: PLAN_LIMITS[q.plan].label,
+        interval: q.interval,
+        kind: q.kind,
+        cents: q.cents,
+        credits: q.credits,
+        monthlyCredits: PLAN_LIMITS[q.plan].monthlyCredits,
+        until: q.until.toISOString(),
+      })),
       payments: this.checkout.mode,
       credits: { ...bal, monthly: limits.monthlyCredits },
       // Files arrive in a later milestone; nothing is stored yet.

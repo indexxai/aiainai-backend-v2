@@ -14,7 +14,7 @@ export const DISPUTE_STATES = ['open', 'won', 'lost'] as const;
 export type DisputeState = (typeof DISPUTE_STATES)[number];
 
 /**
- * One checkout: a credit top-up or a plan (bought once, kept for life), paid once through Stripe
+ * One checkout: a credit top-up or a month or year of a plan, paid once through Stripe
  * Checkout. Created when the person starts paying; marked paid by the webhook (or when they come
  * back), and later refunded or disputed through Stripe's webhooks.
  */
@@ -33,6 +33,14 @@ export class Payment {
   @Prop({ type: String, required: true }) product!: string;
   /** Plans: the plan they were on when they started paying (an upgrade pays the difference). */
   @Prop({ type: String }) fromPlan?: string;
+  /** Plans: a month or a year. */
+  @Prop({ type: String }) interval?: string;
+  /** Plans: a new term (buy), one more term (renew), or Personal → Plus for the time left (upgrade). */
+  @Prop({ type: String }) planKind?: string;
+  /** Plans: paid up to here, as quoted (upgrades: the term it upgrades); once applied, as applied. */
+  @Prop({ type: Date }) until?: Date;
+  /** Plans: what applying it did (a new term, one more term, or an upgrade), for refunds. */
+  @Prop({ type: String }) appliedAs?: string;
   /** Credits this payment adds. */
   @Prop({ type: Number, default: 0 }) credits!: number;
   @Prop({ type: Number, required: true }) amountCents!: number;

@@ -110,6 +110,16 @@ export class MeController {
         name: ws.name,
         plan: ws.plan,
         periodEnd: ws.periodEnd.toISOString(),
+        // Paid up to here (Free, or a plan given by hand: null). Nothing renews by itself.
+        paidUntil: ws.plan !== 'free' && ws.proUntil ? new Date(ws.proUntil).toISOString() : null,
+        // A paid plan that ran out in the last 14 days: the home page reminds them.
+        endedPlan:
+          ws.plan === 'free' &&
+          ws.planEndedAt &&
+          (ws.lastPlan === 'pro' || ws.lastPlan === 'plus') &&
+          Date.now() - new Date(ws.planEndedAt).getTime() < 14 * 86_400_000
+            ? { plan: ws.lastPlan, at: new Date(ws.planEndedAt).toISOString() }
+            : null,
       },
       credits: { ...bal, monthly: PLAN_LIMITS[ws.plan].monthlyCredits },
       preferences: { textModel: profile?.textModel ?? 'auto' },
