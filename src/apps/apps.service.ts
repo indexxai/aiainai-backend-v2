@@ -117,7 +117,9 @@ export class AppsService {
       a.status === 'paused' && a.pending
         ? a.files.length
           ? passCredits(model, {
-              outputTokens: (a.pending.what[0] ?? '').startsWith('Write ') ? 10_000 : expectedChangeOut(a.files),
+              outputTokens: (a.pending.what[0] ?? '').startsWith('Write ')
+                ? 10_000
+                : expectedChangeOut(a.files),
               inputTokens: 6_000 + tokensOf(a.files.reduce((s, f) => s + f.content.length, 0)),
             })
           : e.build

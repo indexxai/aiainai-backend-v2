@@ -56,6 +56,7 @@ const checkoutBody = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('plan'),
     plan: z.enum(['pro', 'plus']),
+    interval: z.enum(['month', 'year']).default('month'),
     fresh: z.boolean().optional(),
     returnTo: returnTo.optional(),
   }),
@@ -102,7 +103,7 @@ export class BillingController {
   @Post('checkout')
   @ApiOperation({
     summary:
-      'Start a one-time payment (credit top-up, or a plan bought for life); returns the Stripe page. ' +
+      'Start a one-time payment (credit top-up, or a month or a year of a plan); returns the Stripe page. ' +
       'A checkout for the same thing that is still open is returned instead (reused), unless fresh.',
   })
   @ApiBody({ type: CheckoutRequestDto })
@@ -200,6 +201,7 @@ function samplePageHtml(s: {
   paid: boolean;
   open: boolean;
   declined?: boolean;
+  description?: string;
 }) {
   const amount = `$${(s.amountCents / 100).toFixed(2)}`;
   const btn = (action: string, text: string, primary = false) =>
@@ -219,5 +221,5 @@ h1{font-size:20px;margin:16px 0 4px}.amt{font-size:32px;font-weight:700;margin:8
 button{font:inherit;font-weight:600;padding:10px 18px;border-radius:999px;border:1px solid #8a8a93;background:#fff;cursor:pointer}
 button.p{background:#18181b;color:#fff;border-color:#18181b}.w{background:#f0f0f2;border-radius:8px;padding:10px 12px}</style></head>
 <body><main><span class="tag">Sample payment · local testing · no real money</span>
-<h1>${esc(s.name)}</h1><div class="amt">${amount}</div>${body}</main></body></html>`;
+<h1>${esc(s.name)}</h1>${s.description ? `<p style="color:#52525b;margin:0">${esc(s.description)}</p>` : ''}<div class="amt">${amount}</div>${body}</main></body></html>`;
 }

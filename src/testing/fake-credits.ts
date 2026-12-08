@@ -93,13 +93,21 @@ export class FakeCredits {
     return left;
   }
 
-  async revoke(i: { workspaceId: unknown; amount: number; key: string; reason: string }) {
+  async revoke(i: {
+    workspaceId: unknown;
+    amount: number;
+    key: string;
+    reason: string;
+    bucket?: 'topup' | 'plan';
+  }) {
     const k = this.bal(i.workspaceId);
     if (this.keys.has(`${k}:${i.key}`)) return 0;
     this.keys.add(`${k}:${i.key}`);
-    const take = Math.min(i.amount, this.topupOf(k));
+    const plan = i.bucket === 'plan';
+    const have = plan ? this.balances.get(k)! - this.topupOf(k) : this.topupOf(k);
+    const take = Math.min(i.amount, have);
     this.balances.set(k, this.balances.get(k)! - take);
-    this.topups.set(k, this.topupOf(k) - take);
+    if (!plan) this.topups.set(k, this.topupOf(k) - take);
     this.record({ workspaceId: k, type: 'adjustment', amount: -take, reason: i.reason, key: i.key });
     return take;
   }

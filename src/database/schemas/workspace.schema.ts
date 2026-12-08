@@ -2,8 +2,11 @@ import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Types, type HydratedDocument } from 'mongoose';
 import { baseSchemaOptions } from '../schema-options.js';
 
-/** Free, Jack Personal (`pro`) and Jack Plus (`plus`). Paid plans are bought once and kept for life. */
+/** Free, Jack Personal (`pro`) and Jack Plus (`plus`). Paid plans are bought by the month or the year. */
 export const PLANS = ['free', 'pro', 'plus'] as const;
+/** How a paid plan was last bought: a month or a year at a time (one payment each, nothing automatic). */
+export const PLAN_INTERVALS = ['month', 'year'] as const;
+export type PlanInterval = (typeof PLAN_INTERVALS)[number];
 export type Plan = (typeof PLANS)[number];
 
 /** Spaces: everyone has a Personal space; a Business space is added when they set one up. */
@@ -35,13 +38,15 @@ export class Workspace {
   @Prop({ type: Date, required: true }) periodEnd!: Date;
   /** Plan periods are counted in whole months from here (the day a paid plan started). */
   @Prop({ type: Date }) planAnchor?: Date;
-  /**
-   * Old monthly payments only: the paid plan ended at this moment. Plans bought now are for
-   * life, so this is null (and old values are cleared when the server starts).
-   */
+  /** The paid plan is paid up to this moment (null: given by hand, doesn't end). */
   @Prop({ type: Date, default: null }) proUntil?: Date | null;
-  /** When the current paid plan was bought (null on Free or a plan given by hand). */
+  /** How the paid plan was last bought: by the month or the year. */
+  @Prop({ type: String, enum: PLAN_INTERVALS, default: null }) planInterval?: PlanInterval | null;
+  /** When the current paid term started being paid for (null on Free or a plan given by hand). */
   @Prop({ type: Date, default: null }) planBoughtAt?: Date | null;
+  /** When a paid plan last ran out, and which (for "Your plan ended" reminders). */
+  @Prop({ type: Date, default: null }) planEndedAt?: Date | null;
+  @Prop({ type: String, default: null }) lastPlan?: string | null;
   /** Checkout sessions already applied to this plan, so a payment never counts twice. */
   @Prop({ type: [String], default: [] }) appliedPayments!: string[];
   @Prop({ type: String }) stripeCustomerId?: string;

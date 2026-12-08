@@ -192,6 +192,7 @@ interface SampleSession extends CheckoutSession {
   successUrl: string;
   cancelUrl: string;
   name: string;
+  description?: string;
   /** What the sample page says after "Decline". */
   declined?: boolean;
 }
@@ -218,6 +219,7 @@ export class SampleCheckout implements Checkout {
       successUrl: input.successUrl.replace('{CHECKOUT_SESSION_ID}', id),
       cancelUrl: input.cancelUrl,
       name: input.name,
+      description: input.description,
     });
     const origin = new URL(input.successUrl.replace('{CHECKOUT_SESSION_ID}', id)).origin;
     return { id, url: `${origin}/api/billing/sample-checkout/${id}` };

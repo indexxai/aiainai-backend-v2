@@ -13,6 +13,24 @@ export class MeWorkspaceDto {
   @ApiProperty() name!: string;
   @ApiProperty({ enum: ['free', 'pro', 'plus'] }) plan!: 'free' | 'pro' | 'plus';
   @ApiProperty({ description: 'When plan credits reset' }) periodEnd!: string;
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description:
+      'The paid plan is paid up to here; it does not renew by itself (null: Free or given by hand)',
+  })
+  paidUntil!: string | null;
+  @ApiProperty({
+    type: () => MeEndedPlanDto,
+    nullable: true,
+    description: 'A paid plan that ran out in the last 14 days',
+  })
+  endedPlan!: MeEndedPlanDto | null;
+}
+
+export class MeEndedPlanDto {
+  @ApiProperty({ enum: ['pro', 'plus'] }) plan!: 'pro' | 'plus';
+  @ApiProperty() at!: string;
 }
 
 export class MeCreditsDto {

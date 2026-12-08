@@ -3,29 +3,53 @@ import { ApiProperty } from '@nestjs/swagger';
 export class PlanInfoDto {
   @ApiProperty({ enum: ['free', 'pro', 'plus'] }) key!: 'free' | 'pro' | 'plus';
   @ApiProperty({ example: 'Free' }) label!: string;
-  @ApiProperty({ description: 'Credits every account gets each month (they expire at the month’s end)' })
+  @ApiProperty({ description: 'Plan credits each month (unused ones expire at the month’s end)' })
   monthlyCredits!: number;
   @ApiProperty() periodStart!: string;
   @ApiProperty({ description: 'When plan credits reset' }) periodEnd!: string;
   @ApiProperty({
     type: String,
     nullable: true,
-    description: 'A Personal month paid the old way ends at this moment; null for plans bought for life',
+    description:
+      'The paid plan is paid up to this moment and then goes back to Free unless paid again (null: Free, or given by hand)',
   })
   paidUntil!: string | null;
-  @ApiProperty({ type: String, nullable: true, description: 'When the paid plan was bought' })
+  @ApiProperty({ enum: ['month', 'year'], nullable: true, description: 'How the plan was last bought' })
+  interval!: 'month' | 'year' | null;
+  @ApiProperty({ type: String, nullable: true, description: 'When the current paid term started' })
   boughtAt!: string | null;
+  @ApiProperty({
+    type: () => EndedPlanDto,
+    nullable: true,
+    description: 'A paid plan that ran out in the last 30 days',
+  })
+  ended!: EndedPlanDto | null;
+}
+
+export class EndedPlanDto {
+  @ApiProperty({ enum: ['pro', 'plus'] }) plan!: 'pro' | 'plus';
+  @ApiProperty({ example: 'Jack Personal' }) label!: string;
+  @ApiProperty() at!: string;
 }
 
 export class PlanOfferDto {
   @ApiProperty({ enum: ['pro', 'plus'] }) plan!: 'pro' | 'plus';
   @ApiProperty({ example: 'Jack Plus' }) label!: string;
+  @ApiProperty({ enum: ['month', 'year'] }) interval!: 'month' | 'year';
   @ApiProperty({
-    description: 'What it costs this account now, in US cents (an upgrade pays the difference)',
+    enum: ['buy', 'renew', 'upgrade'],
+    description:
+      'A new term from today, one more term after the one paid for, or Personal → Plus for the time left',
+  })
+  kind!: 'buy' | 'renew' | 'upgrade';
+  @ApiProperty({
+    description:
+      'What it costs this account now, in US cents (an upgrade pays the difference for the time left)',
   })
   cents!: number;
-  @ApiProperty({ description: 'Credits it adds' }) credits!: number;
-  @ApiProperty({ description: 'From a lower paid plan' }) upgrade!: boolean;
+  @ApiProperty({ description: 'Credits added right away' }) credits!: number;
+  @ApiProperty({ description: 'Credits each month while the plan is paid up' }) monthlyCredits!: number;
+  @ApiProperty({ description: 'Paid up to here afterwards' }) until!: string;
 }
 
 export class CreditsInfoDto {
@@ -54,7 +78,10 @@ export class BillingSummaryDto {
   @ApiProperty({ type: [ToolUsageDto], description: 'Credits used by each tool this period, most first' })
   byTool!: ToolUsageDto[];
   @ApiProperty({ description: 'Credits used this period' }) usedThisPeriod!: number;
-  @ApiProperty({ type: [PlanOfferDto], description: 'Plans this account can buy, cheapest first' })
+  @ApiProperty({
+    type: [PlanOfferDto],
+    description: 'What this account can buy: Personal then Plus, month then year',
+  })
   offers!: PlanOfferDto[];
   @ApiProperty({ enum: ['live', 'sample', 'off'], description: 'Stripe, the local stand-in, or off' })
   payments!: 'live' | 'sample' | 'off';
@@ -78,8 +105,14 @@ export class CheckoutRequestDto {
   @ApiProperty({ enum: ['topup', 'plan'] }) kind!: 'topup' | 'plan';
   @ApiProperty({ required: false, enum: ['500', '1200', '3000'], description: 'Top-ups: the credit pack' })
   pack?: string;
-  @ApiProperty({ required: false, enum: ['pro', 'plus'], description: 'Plans: the plan to buy (for life)' })
+  @ApiProperty({ required: false, enum: ['pro', 'plus'], description: 'Plans: the plan to buy' })
   plan?: 'pro' | 'plus';
+  @ApiProperty({
+    required: false,
+    enum: ['month', 'year'],
+    description: 'Plans: a month or a year (an upgrade is always for the rest of the current term)',
+  })
+  interval?: 'month' | 'year';
   @ApiProperty({
     required: false,
     description: 'Close a checkout for the same thing that is still open, and start a new one',
@@ -108,6 +141,12 @@ export class CheckoutResultDto {
   @ApiProperty({ description: 'US cents' }) amountCents!: number;
   @ApiProperty({ enum: ['free', 'pro', 'plus'], description: 'The plan the account is on now' })
   plan!: 'free' | 'pro' | 'plus';
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: 'The plan is paid up to here (null: Free, or given by hand)',
+  })
+  paidUntil!: string | null;
   @ApiProperty({ type: String, nullable: true }) receiptUrl!: string | null;
   @ApiProperty({ type: String, nullable: true, description: 'Why it was refunded, for example' })
   note!: string | null;

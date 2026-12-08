@@ -72,4 +72,19 @@ describe('monthly plan credits', () => {
     ]);
     expect(credits.entries.filter((e) => e.type === 'grant')).toHaveLength(2);
   });
+
+  it('a paid year refills its credits every month, then goes back to Free when it ends', async () => {
+    const { svc, ws, credits } = await setup('2026-10-05T09:00:00Z', '2026-11-05T09:00:00Z');
+    const until = new Date('2027-10-05T09:00:00Z');
+    const doc = Object.assign(ws, { plan: 'plus', proUntil: until, planInterval: 'year' });
+    const ws2 = svc['workspaces'] as unknown as Model<Workspace>;
+    await ws2.updateOne({ _id: ws._id }, { $set: { plan: 'plus', proUntil: until, planInterval: 'year' } });
+    const nov = await svc.renewIfDue(doc, new Date('2026-11-06T00:00:00Z'));
+    expect(nov.plan).toBe('plus');
+    expect(credits.entries.at(-1)).toMatchObject({ type: 'grant', amount: 7500 });
+    // A year later, nothing more was paid: Free again, with Free's credits, and noted for the reminder.
+    const after = await svc.renewIfDue(nov, new Date('2027-10-06T00:00:00Z'));
+    expect(after).toMatchObject({ plan: 'free', lastPlan: 'plus', planEndedAt: until });
+    expect(credits.entries.at(-1)).toMatchObject({ type: 'grant', amount: 100 });
+  });
 });

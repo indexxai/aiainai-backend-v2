@@ -4,8 +4,13 @@ import { Types, type Model } from 'mongoose';
 import { AppError } from '../common/api-error.js';
 import { CreditsService } from '../credits/credits.service.js';
 import { Payment, type PaymentKind, type PaymentStatus } from '../database/schemas/payment.schema.js';
-import { Workspace, type Plan, type WorkspaceDocument } from '../database/schemas/workspace.schema.js';
-import { PLAN_LIMITS, PLAN_RANK } from '../plans/plans.config.js';
+import {
+  Workspace,
+  type Plan,
+  type PlanInterval,
+  type WorkspaceDocument,
+} from '../database/schemas/workspace.schema.js';
+import { PLAN_LIMITS, PLAN_RANK, monthsAfter } from '../plans/plans.config.js';
 import {
   CHECKOUT,
   type Checkout,
@@ -15,16 +20,19 @@ import {
 } from './checkout.js';
 import {
   PLAN_PRICES,
-  monthlyPaidUntil,
-  ownedPlan,
+  TERM_MONTHS,
   TOPUP_PACKS,
-  expectedPlanCents,
+  isPaidUp,
+  monthlyPaidUntil,
+  monthsBefore,
   quotePlan,
   type PackId,
   type PaidPlan,
+  type PlanBuy,
 } from './payments.logic.js';
 
-export type CheckoutRequest = { kind: 'topup'; pack: PackId } | { kind: 'plan'; plan: PaidPlan };
+export type CheckoutRequest =
+  { kind: 'topup'; pack: PackId } | { kind: 'plan'; plan: PaidPlan; interval: PlanInterval };
 
 export interface CheckoutResult {
   status: 'paid' | 'pending' | 'unpaid' | 'refunded' | 'failed';
@@ -36,6 +44,8 @@ export interface CheckoutResult {
   amountCents: number;
   /** The plan the account is on now. */
   plan: Plan;
+  /** …and until when it is paid up (null: Free, or given by hand). */
+  paidUntil: string | null;
   receiptUrl: string | null;
   note: string | null;
 }
@@ -50,12 +60,18 @@ const day = (d: Date) =>
   d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 /** A checkout left open this long is not offered again (Stripe closes them after 24 hours). */
 const REUSE_MS = 23 * 3_600_000;
+/** An upgrade's price goes down as its term runs out: an open one is offered again for this long only. */
+const REUSE_UPGRADE_MS = 3_600_000;
 const label = (p: string) => PLAN_LIMITS[p as Plan]?.label ?? 'Plan';
+const term = (i: string | undefined) => (i === 'year' ? '1 year' : '1 month');
+/** How a plan payment was applied: a new term from that day, one more term, or Personal → Plus. */
+type Applied = 'start' | 'extend' | 'upgrade';
 
 /**
- * One-time payments through Stripe Checkout: credit top-ups, and plans that are bought once and
- * kept for life (an upgrade pays the difference). Refunds and bank disputes come back through
- * Stripe's webhook and undo what the payment gave.
+ * One-time payments through Stripe Checkout: credit top-ups, and a month or a year of a plan
+ * (nothing renews by itself; people pay again for another term, and an upgrade pays the difference
+ * for the time left). Refunds and bank disputes come back through Stripe's webhook and undo what
+ * the payment gave.
  */
 @Injectable()
 export class PaymentsService implements OnApplicationBootstrap {
@@ -75,9 +91,34 @@ export class PaymentsService implements OnApplicationBootstrap {
   onApplicationBootstrap() {
     // Not when only describing the API (no database then). In the background: start-up doesn't wait.
     if (process.env.DB_LAZY_CONNECT === '1') return;
-    void this.restoreMonthlyExpiry().catch((err: unknown) =>
-      this.logger.error({ err }, 'Restoring the end dates of monthly plans failed'),
-    );
+    void this.restoreMonthlyExpiry()
+      .then(() => this.endLifetimePlans())
+      .catch((err: unknown) => this.logger.error({ err }, 'Restoring the end dates of paid plans failed'));
+  }
+
+  /**
+   * For a short while plans were sold for life. There are no plans for life any more: each of
+   * those purchases becomes one month from the day it was bought (those whose month is over go
+   * back to Free at their next monthly reset). Credits they were given stay theirs. Safe to run
+   * on every start: it only touches paid plans with a purchase date and no end date.
+   */
+  async endLifetimePlans(): Promise<number> {
+    const rows = await this.workspaces
+      .find(
+        { plan: { $in: ['pro', 'plus'] }, proUntil: null, planBoughtAt: { $ne: null } },
+        { planBoughtAt: 1 },
+      )
+      .lean<Array<{ _id: Types.ObjectId; planBoughtAt: Date }>>();
+    let fixed = 0;
+    for (const ws of rows) {
+      const res = await this.workspaces.updateOne(
+        { _id: ws._id, proUntil: null, planBoughtAt: ws.planBoughtAt },
+        { $set: { proUntil: monthsAfter(new Date(ws.planBoughtAt), 1), planInterval: 'month' } },
+      );
+      fixed += res.modifiedCount;
+    }
+    if (fixed) this.logger.log({ fixed }, 'Plans sold for life now end a month after they were bought');
+    return fixed;
   }
 
   /**
@@ -118,7 +159,7 @@ export class PaymentsService implements OnApplicationBootstrap {
       const over = until <= now;
       const res = await this.workspaces.updateOne(
         { _id: id, plan: 'pro', proUntil: null, planBoughtAt: null },
-        { $set: { proUntil: until, ...(over ? { plan: 'free' } : {}) } },
+        { $set: { proUntil: until, planInterval: 'month', ...(over ? { plan: 'free' } : {}) } },
       );
       if (!res.modifiedCount) continue;
       fixed++;
@@ -153,8 +194,14 @@ export class PaymentsService implements OnApplicationBootstrap {
         status: 'pending',
         kind: req.kind,
         product: item.product,
-        ...(req.kind === 'plan' ? { fromPlan: ownedPlan(ws) } : {}),
-        createdAt: { $gt: new Date(Date.now() - REUSE_MS) },
+        // An upgrade quoted before the plan changed (or more time was paid) costs something else now.
+        amountCents: item.cents,
+        ...(item.quote
+          ? { fromPlan: item.quote.from, interval: item.quote.interval, planKind: item.quote.kind }
+          : {}),
+        createdAt: {
+          $gt: new Date(Date.now() - (item.quote?.kind === 'upgrade' ? REUSE_UPGRADE_MS : REUSE_MS)),
+        },
       })
       .sort({ createdAt: -1 })
       .limit(1)
@@ -174,12 +221,16 @@ export class PaymentsService implements OnApplicationBootstrap {
       if (session?.paid) return this.start(await this.reload(ws), user, req, appUrl, opts);
     }
 
+    const q = item.quote;
     const metadata: Record<string, string> = {
       workspaceId: ws._id.toHexString(),
       kind: req.kind,
       product: item.product,
       userId: user.id,
-      ...(req.kind === 'plan' ? { fromPlan: ownedPlan(ws) } : {}),
+      cents: String(item.cents),
+      ...(q
+        ? { fromPlan: q.from, interval: q.interval, planKind: q.kind, until: q.until.toISOString() }
+        : {}),
     };
     let session: { id: string; url: string };
     try {
@@ -209,7 +260,10 @@ export class PaymentsService implements OnApplicationBootstrap {
       url: session.url,
       kind: req.kind,
       product: item.product,
-      fromPlan: req.kind === 'plan' ? ownedPlan(ws) : undefined,
+      fromPlan: q?.from,
+      interval: q?.interval,
+      planKind: q?.kind,
+      until: q?.until,
       credits: item.credits,
       amountCents: item.cents,
     });
@@ -228,25 +282,34 @@ export class PaymentsService implements OnApplicationBootstrap {
         back: '/settings/billing',
       };
     }
-    const owned = ownedPlan(ws);
-    const quote = quotePlan(owned, req.plan);
+    const quote = quotePlan(ws, req.plan, req.interval);
     if (!quote)
       throw new AppError(
         'conflict',
-        PLAN_RANK[owned] === PLAN_RANK[req.plan]
-          ? `You already have ${label(req.plan)}.`
+        !ws.proUntil && ws.plan !== 'free'
+          ? `Your ${label(ws.plan)} plan was set up by our team, so there’s nothing to pay.`
           : `You’re on ${label(ws.plan)}, which already includes ${label(req.plan)}.`,
         HttpStatus.CONFLICT,
         { reason: 'already_owned' },
       );
+    const monthly = n(PLAN_LIMITS[req.plan].monthlyCredits);
+    const until = day(quote.until);
+    const once = 'Paid once; it doesn’t renew by itself.';
     return {
+      quote,
       product: req.plan,
       credits: quote.credits,
       cents: quote.cents,
-      name: quote.upgrade ? `Upgrade to ${label(req.plan)}` : `${label(req.plan)}, plan for life`,
-      description: quote.upgrade
-        ? `From ${label(owned)} to ${label(req.plan)}, with ${n(quote.credits)} more credits. Paid once; never renews.`
-        : `${n(quote.credits)} credits included. Paid once; never renews.`,
+      name:
+        quote.kind === 'upgrade'
+          ? `Upgrade to ${label(req.plan)} until ${until}`
+          : `${label(req.plan)}, ${quote.kind === 'renew' ? `${term(req.interval)} more` : term(req.interval)}`,
+      description:
+        quote.kind === 'upgrade'
+          ? `The difference for the time left on ${label(quote.from)}. ${n(quote.credits)} more credits now, then ${monthly} every month. ${once}`
+          : quote.kind === 'renew'
+            ? `Your plan now runs until ${until}, with ${monthly} credits every month. ${once}`
+            : `${monthly} credits now and every month, until ${until}. ${once}`,
       back: '/settings/billing/plans',
     };
   }
@@ -279,6 +342,7 @@ export class PaymentsService implements OnApplicationBootstrap {
       credits: payment.applied ? payment.credits : 0,
       amountCents: payment.amountCents,
       plan: fresh.plan,
+      paidUntil: fresh.plan !== 'free' && fresh.proUntil ? new Date(fresh.proUntil).toISOString() : null,
       receiptUrl: payment.receiptUrl ?? null,
       note: payment.note ?? null,
     };
@@ -310,12 +374,14 @@ export class PaymentsService implements OnApplicationBootstrap {
     };
   }
 
-  private title(p: Pick<Payment, 'kind' | 'product' | 'fromPlan' | 'credits'>) {
+  private title(p: Pick<Payment, 'kind' | 'product' | 'fromPlan' | 'credits' | 'interval' | 'planKind'>) {
     if (p.kind === 'topup')
       return `${n(p.credits || TOPUP_PACKS[p.product as PackId]?.credits || 0)} credits`;
-    return p.fromPlan && p.fromPlan !== 'free'
-      ? `Upgrade to ${label(p.product)}`
-      : `${label(p.product)}, plan for life`;
+    if (p.planKind === 'upgrade' || (!p.planKind && p.fromPlan && p.fromPlan !== 'free'))
+      return `Upgrade to ${label(p.product)}`;
+    // Before plans were sold by the month or the year: a month of Personal, or (briefly) a plan bought once.
+    if (!p.interval) return p.fromPlan ? label(p.product) : `${label(p.product)}, 1 month`;
+    return `${label(p.product)}, ${p.planKind === 'renew' ? `${term(p.interval)} more` : term(p.interval)}`;
   }
 
   /** Stripe webhook. Throws on a bad signature (answered 400 so Stripe shows it). */
@@ -344,12 +410,9 @@ export class PaymentsService implements OnApplicationBootstrap {
   /** Apply a paid checkout. Every step is idempotent, so retries and the webhook can't double-apply. */
   async fulfill(session: CheckoutSession): Promise<void> {
     const { workspaceId, kind, product, fromPlan } = session.metadata;
-    const expected =
-      kind === 'topup'
-        ? TOPUP_PACKS[product as PackId]?.cents
-        : kind === 'plan' && product in PLAN_PRICES
-          ? expectedPlanCents((fromPlan ?? 'free') as Plan, product as PaidPlan)
-          : undefined;
+    const known0 = await this.payments.findOne({ sessionId: session.id }).lean<PaymentRow>();
+    const plan = kind === 'plan' ? planTerms(session.metadata, known0) : null;
+    const expected = kind === 'topup' ? TOPUP_PACKS[product as PackId]?.cents : plan?.cents;
     if (!workspaceId || !Types.ObjectId.isValid(workspaceId) || !expected) {
       this.logger.warn({ sessionId: session.id, metadata: session.metadata }, 'Checkout without our details');
       return;
@@ -361,10 +424,7 @@ export class PaymentsService implements OnApplicationBootstrap {
       );
       return;
     }
-    const credits =
-      kind === 'topup'
-        ? TOPUP_PACKS[product as PackId].credits
-        : quotePlan((fromPlan ?? 'free') as Plan, product as PaidPlan)!.credits;
+    const credits = kind === 'topup' ? TOPUP_PACKS[product as PackId].credits : (known0?.credits ?? 0);
     const wsId = new Types.ObjectId(workspaceId);
     // Receipts aren't in the webhook's copy of the session; ask Stripe once.
     if (!session.receiptUrl && this.checkout.mode === 'live')
@@ -381,6 +441,9 @@ export class PaymentsService implements OnApplicationBootstrap {
             kind,
             product,
             fromPlan: kind === 'plan' ? (fromPlan ?? 'free') : undefined,
+            interval: plan?.interval,
+            planKind: plan?.kind,
+            until: plan?.until ?? undefined,
             credits,
             amountCents: session.amountCents,
           },
@@ -419,58 +482,109 @@ export class PaymentsService implements OnApplicationBootstrap {
       await this.payments.updateOne({ sessionId: session.id }, { $set: { applied: true } });
       return;
     }
-    await this.applyPlan(wsId, product as PaidPlan, (fromPlan ?? 'free') as Plan, credits, session);
+    await this.applyPlan(wsId, product as PaidPlan, plan!, session);
   }
 
+  /**
+   * Apply a month or a year of a plan, as things stand now (the plan may have changed while they
+   * were paying):
+   * - not paid up: a new term from today, with the first month's credits;
+   * - paid up on the same plan: one more term after the one paid for;
+   * - Personal → Plus, still on the same term: Plus until the same day, with the difference in
+   *   credits for the rest of this month.
+   * Anything else (their plan changed under an upgrade, or they're on more than they paid for)
+   * is refunded at once instead of charging for nothing.
+   */
   private async applyPlan(
     wsId: Types.ObjectId,
     plan: PaidPlan,
-    from: Plan,
-    credits: number,
+    terms: PlanTerms,
     session: CheckoutSession,
+    /** Applying again after a bank dispute was won: its own keys, and never a refund. */
+    again?: string,
   ) {
     const marker = `${session.id}|plan`;
+    const key = again ?? `stripe:${session.id}`;
+    const months = TERM_MONTHS[terms.interval];
     for (let attempt = 0; attempt < 5; attempt++) {
       const ws = await this.workspaces.findById(wsId).lean();
       if (!ws) return;
-      const applied = (ws.appliedPayments ?? []).includes(marker);
-      const owned = ownedPlan(ws);
-      if (!applied && owned !== from) {
-        // They own this (or more) already, or their plan changed while they were paying:
-        // give the money back at once instead of charging for nothing.
-        const note =
-          PLAN_RANK[owned] >= PLAN_RANK[plan]
-            ? `You already had ${label(ws.plan)}, so we refunded this payment.`
-            : 'Your plan changed while you were paying, so we refunded this payment.';
-        await this.autoRefund(session, note);
-        return;
-      }
-      if (!applied) {
+      const now = new Date();
+      if (!(ws.appliedPayments ?? []).includes(marker)) {
+        const paidUp = isPaidUp(ws, now);
+        let action: Applied | null = null;
+        if (terms.kind === 'upgrade')
+          action =
+            paidUp && ws.plan === terms.from && ws.proUntil?.getTime() === terms.until?.getTime()
+              ? 'upgrade'
+              : null;
+        else if (!paidUp) action = 'start';
+        else if (ws.plan === plan && ws.proUntil) action = 'extend';
+        if (!action && again) {
+          this.logger.warn({ sessionId: session.id }, 'Dispute won but the plan changed since; left as is');
+          return;
+        }
+        if (!action) {
+          const note =
+            PLAN_RANK[ws.plan] >= PLAN_RANK[plan] && paidUp
+              ? `You already had ${label(ws.plan)}, so we refunded this payment.`
+              : 'Your plan changed while you were paying, so we refunded this payment.';
+          await this.autoRefund(session, note);
+          return;
+        }
+        const credits =
+          action === 'start' ? PLAN_LIMITS[plan].monthlyCredits : action === 'upgrade' ? terms.credits : 0;
+        const until =
+          action === 'start'
+            ? monthsAfter(now, months)
+            : action === 'extend'
+              ? monthsAfter(ws.proUntil!, months)
+              : ws.proUntil!;
+        // Recorded first, so a retry after a crash knows what this payment did.
+        await this.payments.updateOne(
+          { sessionId: session.id },
+          { $set: { appliedAs: action, credits, until } },
+        );
         const res = await this.workspaces.updateOne(
-          // From Free also covers a Personal month paid the old way (it becomes Personal for life).
           {
             _id: wsId,
-            ...(from === 'free'
-              ? { $or: [{ plan: 'free' }, { plan: 'pro', proUntil: { $ne: null } }] }
-              : { plan: from, proUntil: null }),
+            plan: ws.plan,
+            proUntil: ws.proUntil ?? null,
             appliedPayments: { $ne: marker },
           },
           {
-            $set: { plan, proUntil: null, planBoughtAt: new Date() },
+            $set: {
+              plan,
+              proUntil: until,
+              planInterval: action === 'upgrade' ? (ws.planInterval ?? terms.interval) : terms.interval,
+              ...(action === 'start'
+                ? // A new term starts today: so does its first month of credits.
+                  { planBoughtAt: now, planAnchor: now, periodStart: now, periodEnd: monthsAfter(now, 1) }
+                : {}),
+            },
             $push: { appliedPayments: marker },
           },
         );
         if (!res.matchedCount) continue; // changed since we read it: look again
-        await this.workspaces.updateMany({ parentWorkspaceId: wsId }, { $set: { plan } });
+        if (plan !== ws.plan)
+          await this.workspaces.updateMany({ parentWorkspaceId: wsId }, { $set: { plan } });
       }
-      await this.credits.grant({
-        workspaceId: wsId,
-        bucket: 'topup',
-        amount: credits,
-        key: `stripe:${session.id}`,
-        reason: `${label(plan)}: ${n(credits)} credits included`,
-        actor: session.metadata.userId,
-      });
+      const p = (await this.payments.findOne({ sessionId: session.id }).lean<PaymentRow>())!;
+      if (p.appliedAs === 'start')
+        // Last month's leftovers end with it, as at every monthly reset.
+        await this.credits.expirePlanCredits({ workspaceId: wsId, key: `expire:start:${key}` });
+      if (p.credits > 0)
+        await this.credits.grant({
+          workspaceId: wsId,
+          bucket: 'plan',
+          amount: p.credits,
+          key,
+          reason:
+            p.appliedAs === 'upgrade'
+              ? `Upgrade to ${label(plan)}: ${n(p.credits)} more credits this month`
+              : `${label(plan)} plan monthly credits`,
+          actor: session.metadata.userId,
+        });
       await this.payments.updateOne({ sessionId: session.id }, { $set: { applied: true } });
       return;
     }
@@ -569,47 +683,107 @@ export class PaymentsService implements OnApplicationBootstrap {
     );
   }
 
-  /** Take back what a payment gave: its unused credits, and the plan if it's still the one it bought. */
+  /**
+   * Take back what a payment gave: a top-up's unused credits; for a plan, the term it paid for
+   * comes off the end (back to Free if nothing paid is left), and an upgrade goes back to Personal.
+   */
   private async reverse(p: PaymentRow, key: string) {
-    await this.credits.revoke({
-      workspaceId: p.workspaceId,
-      amount: p.credits,
-      key,
-      reason: p.kind === 'plan' ? `${label(p.product)} refunded or disputed` : 'Credits refunded or disputed',
-    });
-    if (p.kind === 'plan') {
-      const back = (p.fromPlan ?? 'free') as Plan;
-      const res = await this.workspaces.updateOne(
-        { _id: p.workspaceId, plan: p.product as Plan },
-        { $set: { plan: back, planBoughtAt: null }, $pull: { appliedPayments: `${p.sessionId}|plan` } },
-      );
-      if (res.matchedCount)
-        await this.workspaces.updateMany({ parentWorkspaceId: p.workspaceId }, { $set: { plan: back } });
-      else
-        this.logger.warn(
-          { paymentId: String(p._id) },
-          'Refunded plan is no longer the current one; plan left as is',
-        );
-    }
+    if (p.kind === 'topup')
+      await this.credits.revoke({
+        workspaceId: p.workspaceId,
+        amount: p.credits,
+        key,
+        reason: 'Credits refunded or disputed',
+      });
+    else await this.reversePlan(p, key);
     await this.payments.updateOne({ _id: p._id }, { $set: { applied: false } });
+  }
+
+  private async reversePlan(p: PaymentRow, key: string) {
+    const marker = `${p.sessionId}|plan`;
+    const ws = await this.workspaces.findById(p.workspaceId).lean();
+    const now = new Date();
+    if (!ws || !(ws.appliedPayments ?? []).includes(marker)) {
+      // Plans bought for life (briefly sold): no marker kept; their credits are bought credits.
+      if (!p.appliedAs && ws && ws.plan === p.product) {
+        await this.credits.revoke({
+          workspaceId: p.workspaceId,
+          amount: p.credits,
+          key,
+          reason: `${label(p.product)} refunded or disputed`,
+        });
+        await this.setPlan(p.workspaceId, ws, { plan: 'free', proUntil: null, planBoughtAt: null });
+      }
+      return;
+    }
+    let set: Record<string, unknown>;
+    if (p.appliedAs === 'upgrade') set = { plan: (p.fromPlan ?? 'pro') as Plan };
+    else {
+      const until = ws.proUntil
+        ? monthsBefore(new Date(ws.proUntil), TERM_MONTHS[(p.interval ?? 'month') as PlanInterval])
+        : now;
+      set =
+        until > now
+          ? { proUntil: until }
+          : { plan: 'free', proUntil: until, planEndedAt: now, lastPlan: ws.plan };
+    }
+    const res = await this.workspaces.updateOne(
+      { _id: p.workspaceId, plan: ws.plan, proUntil: ws.proUntil ?? null },
+      { $set: set, $pull: { appliedPayments: marker } },
+    );
+    if (!res.matchedCount)
+      return void this.logger.warn({ paymentId: String(p._id) }, 'Plan changed while reversing; left as is');
+    if (set.plan && set.plan !== ws.plan)
+      await this.workspaces.updateMany({ parentWorkspaceId: p.workspaceId }, { $set: { plan: set.plan } });
+    const reason = `${label(p.product)} refunded or disputed`;
+    if (set.plan === 'free')
+      // Nothing paid is left: this month's plan credits end now.
+      await this.credits.expirePlanCredits({ workspaceId: p.workspaceId, key: `expire:${key}`, reason });
+    else if (p.credits > 0)
+      await this.credits.revoke({
+        workspaceId: p.workspaceId,
+        amount: p.credits,
+        key,
+        reason,
+        bucket: 'plan',
+      });
+  }
+
+  private async setPlan(id: Types.ObjectId, ws: { plan: Plan }, set: Record<string, unknown>) {
+    await this.workspaces.updateOne({ _id: id, plan: ws.plan }, { $set: set });
+    if (set.plan && set.plan !== ws.plan)
+      await this.workspaces.updateMany({ parentWorkspaceId: id }, { $set: { plan: set.plan } });
   }
 
   /** A dispute was won: give back what was paused. */
   private async reapply(p: PaymentRow, disputeId: string) {
     if (p.kind === 'plan') {
-      const from = (p.fromPlan ?? 'free') as Plan;
-      const res = await this.workspaces.updateOne(
-        { _id: p.workspaceId, plan: from },
+      // Applied again as things stand now (a term that ran out meanwhile starts again from today).
+      await this.applyPlan(
+        p.workspaceId,
+        p.product as PaidPlan,
         {
-          $set: { plan: p.product as Plan, proUntil: null },
-          $addToSet: { appliedPayments: `${p.sessionId}|plan` },
+          from: (p.fromPlan ?? 'free') as Plan,
+          interval: (p.interval ?? 'month') as PlanInterval,
+          kind: (p.planKind ?? 'buy') as PlanBuy,
+          until: p.until ? new Date(p.until) : null,
+          cents: p.amountCents,
+          credits: p.credits,
         },
+        {
+          id: p.sessionId,
+          paid: true,
+          open: false,
+          amountCents: p.amountCents,
+          currency: p.currency ?? 'usd',
+          metadata: { userId: String(p.userId ?? '') },
+          paymentIntentId: null,
+          receiptUrl: null,
+          customerId: null,
+        } as unknown as CheckoutSession,
+        `dispute-won:${disputeId}`,
       );
-      if (res.matchedCount)
-        await this.workspaces.updateMany(
-          { parentWorkspaceId: p.workspaceId },
-          { $set: { plan: p.product as Plan } },
-        );
+      return;
     }
     await this.credits.grant({
       workspaceId: p.workspaceId,
@@ -660,4 +834,40 @@ function rowStatus(p: PaymentRow): PaymentRowStatus {
   if (p.status === 'failed') return 'failed';
   if ((p.refundedCents ?? 0) > 0) return 'partly_refunded';
   return 'paid';
+}
+
+/** What a plan payment was for, as quoted when it started. */
+interface PlanTerms {
+  from: Plan;
+  interval: PlanInterval;
+  kind: PlanBuy;
+  /** Upgrades: the end of the term they upgrade (it must not have changed). */
+  until: Date | null;
+  cents: number;
+  credits: number;
+}
+
+/**
+ * A plan checkout's terms: from our record of it, or (if that is missing) from what we told
+ * Stripe when it started. A new or extra term must cost the full price.
+ */
+function planTerms(meta: Record<string, string | undefined>, known: PaymentRow | null): PlanTerms | null {
+  const plan = meta.product as PaidPlan;
+  if (!(plan in PLAN_PRICES)) return null;
+  const interval = (known?.interval ?? meta.interval) as PlanInterval | undefined;
+  const kind = (known?.planKind ?? meta.planKind) as PlanBuy | undefined;
+  if (!interval || !(interval in TERM_MONTHS) || !kind) return null;
+  const full = PLAN_PRICES[plan][interval];
+  const cents = known?.amountCents ?? Number(meta.cents);
+  // An upgrade's price depends on how much paid time was left, which can be more than one term.
+  if (kind === 'upgrade' ? !(Number.isInteger(cents) && cents >= 100) : cents !== full) return null;
+  const until = known?.until ?? (meta.until ? new Date(meta.until) : null);
+  return {
+    from: (known?.fromPlan ?? meta.fromPlan ?? 'free') as Plan,
+    interval,
+    kind,
+    until: until ? new Date(until) : null,
+    cents,
+    credits: known?.credits ?? 0,
+  };
 }
