@@ -15,6 +15,8 @@ import {
 } from './checkout.js';
 import {
   PLAN_PRICES,
+  monthlyPaidUntil,
+  ownedPlan,
   TOPUP_PACKS,
   expectedPlanCents,
   quotePlan,
@@ -73,42 +75,57 @@ export class PaymentsService implements OnApplicationBootstrap {
   onApplicationBootstrap() {
     // Not when only describing the API (no database then). In the background: start-up doesn't wait.
     if (process.env.DB_LAZY_CONNECT === '1') return;
-    void this.migrateToLifetime().catch((err: unknown) =>
-      this.logger.error({ err }, 'Moving old monthly plans to lifetime failed'),
+    void this.restoreMonthlyExpiry().catch((err: unknown) =>
+      this.logger.error({ err }, 'Restoring the end dates of monthly plans failed'),
     );
   }
 
   /**
-   * Plans used to be paid a month at a time. Everyone who ever paid for Jack Personal keeps it
-   * for life now. Safe to run on every start.
+   * Plans paid a month at a time (before plans were sold for life) end after the month they paid
+   * for. An earlier version of this server turned them into plans for life by clearing their end
+   * date; this puts the end date back, worked out from their payments, and moves anyone whose
+   * month is over back to Free. People who have since bought a plan for life are left alone.
+   * Safe to run on every start: it only touches paid-monthly accounts with no end date.
    */
-  async migrateToLifetime(): Promise<number> {
-    const cleared = await this.workspaces.updateMany(
-      { plan: { $in: ['pro', 'plus'] }, proUntil: { $ne: null } },
-      { $set: { proUntil: null } },
-    );
-    const rows = await this.payments
-      .find({ kind: 'plan', status: 'paid', product: 'pro' }, { workspaceId: 1 })
-      .lean<Array<{ workspaceId: Types.ObjectId }>>();
-    const paid = [...new Map(rows.map((r) => [String(r.workspaceId), r.workspaceId])).values()];
-    let back = 0;
-    for (const id of paid) {
-      const res = await this.workspaces.updateOne(
-        { _id: id, plan: 'free' },
-        { $set: { plan: 'pro', proUntil: null } },
-      );
-      if (res.modifiedCount) {
-        back++;
-        await this.workspaces.updateMany({ parentWorkspaceId: id }, { $set: { plan: 'pro' } });
-      }
+  async restoreMonthlyExpiry(now = new Date()): Promise<number> {
+    const legacy = await this.payments
+      .find(
+        { kind: 'plan', status: 'paid', product: 'pro', fromPlan: { $exists: false } },
+        { workspaceId: 1, paidAt: 1, createdAt: 1 },
+      )
+      .lean<Array<{ workspaceId: Types.ObjectId; paidAt?: Date | null; createdAt?: Date }>>();
+    const byWs = new Map<string, { id: Types.ObjectId; at: Date[] }>();
+    for (const p of legacy) {
+      const at = p.paidAt ?? p.createdAt;
+      if (!at) continue;
+      const k = String(p.workspaceId);
+      const e = byWs.get(k) ?? { id: p.workspaceId, at: [] };
+      e.at.push(new Date(at));
+      byWs.set(k, e);
     }
-    const total = (cleared.modifiedCount ?? 0) + back;
-    if (total)
-      this.logger.log(
-        { cleared: cleared.modifiedCount, restored: back },
-        'Old monthly plans are now for life',
+    let fixed = 0;
+    for (const { id, at } of byWs.values()) {
+      // Bought a plan for life since: nothing to restore.
+      const lifetime = await this.payments.countDocuments({
+        workspaceId: id,
+        kind: 'plan',
+        status: 'paid',
+        fromPlan: { $exists: true },
+      });
+      if (lifetime) continue;
+      const until = monthlyPaidUntil(at);
+      if (!until) continue;
+      const over = until <= now;
+      const res = await this.workspaces.updateOne(
+        { _id: id, plan: 'pro', proUntil: null, planBoughtAt: null },
+        { $set: { proUntil: until, ...(over ? { plan: 'free' } : {}) } },
       );
-    return total;
+      if (!res.modifiedCount) continue;
+      fixed++;
+      if (over) await this.workspaces.updateMany({ parentWorkspaceId: id }, { $set: { plan: 'free' } });
+    }
+    if (fixed) this.logger.log({ fixed }, 'Monthly plans have their end dates back');
+    return fixed;
   }
 
   /**
@@ -136,7 +153,7 @@ export class PaymentsService implements OnApplicationBootstrap {
         status: 'pending',
         kind: req.kind,
         product: item.product,
-        ...(req.kind === 'plan' ? { fromPlan: ws.plan } : {}),
+        ...(req.kind === 'plan' ? { fromPlan: ownedPlan(ws) } : {}),
         createdAt: { $gt: new Date(Date.now() - REUSE_MS) },
       })
       .sort({ createdAt: -1 })
@@ -162,7 +179,7 @@ export class PaymentsService implements OnApplicationBootstrap {
       kind: req.kind,
       product: item.product,
       userId: user.id,
-      ...(req.kind === 'plan' ? { fromPlan: ws.plan } : {}),
+      ...(req.kind === 'plan' ? { fromPlan: ownedPlan(ws) } : {}),
     };
     let session: { id: string; url: string };
     try {
@@ -192,7 +209,7 @@ export class PaymentsService implements OnApplicationBootstrap {
       url: session.url,
       kind: req.kind,
       product: item.product,
-      fromPlan: req.kind === 'plan' ? ws.plan : undefined,
+      fromPlan: req.kind === 'plan' ? ownedPlan(ws) : undefined,
       credits: item.credits,
       amountCents: item.cents,
     });
@@ -211,11 +228,12 @@ export class PaymentsService implements OnApplicationBootstrap {
         back: '/settings/billing',
       };
     }
-    const quote = quotePlan(ws.plan, req.plan);
+    const owned = ownedPlan(ws);
+    const quote = quotePlan(owned, req.plan);
     if (!quote)
       throw new AppError(
         'conflict',
-        PLAN_RANK[ws.plan] === PLAN_RANK[req.plan]
+        PLAN_RANK[owned] === PLAN_RANK[req.plan]
           ? `You already have ${label(req.plan)}.`
           : `You’re on ${label(ws.plan)}, which already includes ${label(req.plan)}.`,
         HttpStatus.CONFLICT,
@@ -227,7 +245,7 @@ export class PaymentsService implements OnApplicationBootstrap {
       cents: quote.cents,
       name: quote.upgrade ? `Upgrade to ${label(req.plan)}` : `${label(req.plan)}, plan for life`,
       description: quote.upgrade
-        ? `From ${label(ws.plan)} to ${label(req.plan)}, with ${n(quote.credits)} more credits. Paid once; never renews.`
+        ? `From ${label(owned)} to ${label(req.plan)}, with ${n(quote.credits)} more credits. Paid once; never renews.`
         : `${n(quote.credits)} credits included. Paid once; never renews.`,
       back: '/settings/billing/plans',
     };
@@ -416,11 +434,12 @@ export class PaymentsService implements OnApplicationBootstrap {
       const ws = await this.workspaces.findById(wsId).lean();
       if (!ws) return;
       const applied = (ws.appliedPayments ?? []).includes(marker);
-      if (!applied && ws.plan !== from) {
+      const owned = ownedPlan(ws);
+      if (!applied && owned !== from) {
         // They own this (or more) already, or their plan changed while they were paying:
         // give the money back at once instead of charging for nothing.
         const note =
-          PLAN_RANK[ws.plan] >= PLAN_RANK[plan]
+          PLAN_RANK[owned] >= PLAN_RANK[plan]
             ? `You already had ${label(ws.plan)}, so we refunded this payment.`
             : 'Your plan changed while you were paying, so we refunded this payment.';
         await this.autoRefund(session, note);
@@ -428,7 +447,14 @@ export class PaymentsService implements OnApplicationBootstrap {
       }
       if (!applied) {
         const res = await this.workspaces.updateOne(
-          { _id: wsId, plan: from, appliedPayments: { $ne: marker } },
+          // From Free also covers a Personal month paid the old way (it becomes Personal for life).
+          {
+            _id: wsId,
+            ...(from === 'free'
+              ? { $or: [{ plan: 'free' }, { plan: 'pro', proUntil: { $ne: null } }] }
+              : { plan: from, proUntil: null }),
+            appliedPayments: { $ne: marker },
+          },
           {
             $set: { plan, proUntil: null, planBoughtAt: new Date() },
             $push: { appliedPayments: marker },

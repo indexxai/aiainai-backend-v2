@@ -10,7 +10,7 @@ export class PlanInfoDto {
   @ApiProperty({
     type: String,
     nullable: true,
-    description: 'Always null now: paid plans are bought once and kept for life',
+    description: 'A Personal month paid the old way ends at this moment; null for plans bought for life',
   })
   paidUntil!: string | null;
   @ApiProperty({ type: String, nullable: true, description: 'When the paid plan was bought' })

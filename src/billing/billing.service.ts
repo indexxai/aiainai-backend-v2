@@ -9,7 +9,7 @@ import { ModelsService } from '../models/models.service.js';
 import { PLAN_LIMITS } from '../plans/plans.config.js';
 import type { BillingSummaryDto, HistoryDto, HistoryItemDto } from './billing.dto.js';
 import { CHECKOUT, type Checkout } from './checkout.js';
-import { PAID_PLANS, quotePlan } from './payments.logic.js';
+import { PAID_PLANS, ownedPlan, quotePlan } from './payments.logic.js';
 
 export const TOOL_LABELS: Record<string, string> = {
   chat: 'AI Chat',
@@ -67,12 +67,13 @@ export class BillingService {
         monthlyCredits: limits.monthlyCredits,
         periodStart: ws.periodStart.toISOString(),
         periodEnd: ws.periodEnd.toISOString(),
-        paidUntil: null,
+        // A Personal month paid the old way: when it ends (plans bought now are for life: null).
+        paidUntil: ws.plan === 'pro' && ws.proUntil ? new Date(ws.proUntil).toISOString() : null,
         boughtAt: ws.plan !== 'free' && ws.planBoughtAt ? new Date(ws.planBoughtAt).toISOString() : null,
       },
       // What this account can buy: the full price from Free, the difference from a lower plan.
       offers: PAID_PLANS.flatMap((p) => {
-        const q = quotePlan(ws.plan, p);
+        const q = quotePlan(ownedPlan(ws), p);
         return q
           ? [{ plan: p, label: PLAN_LIMITS[p].label, cents: q.cents, credits: q.credits, upgrade: q.upgrade }]
           : [];

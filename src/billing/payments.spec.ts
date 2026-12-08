@@ -7,7 +7,7 @@ import { WorkspaceSchema, type Workspace } from '../database/schemas/workspace.s
 import { FakeCredits } from '../testing/fake-credits.js';
 import { MemoryModel } from '../testing/memory-model.js';
 import { SampleCheckout, StripeCheckout } from './checkout.js';
-import { planForPeriod, quotePlan } from './payments.logic.js';
+import { monthlyPaidUntil, planForPeriod, quotePlan } from './payments.logic.js';
 import { PaymentsService } from './payments.service.js';
 
 describe('plan prices (logic)', () => {
@@ -22,6 +22,15 @@ describe('plan prices (logic)', () => {
     });
     expect(quotePlan('pro', 'pro')).toBeNull();
     expect(quotePlan('plus', 'pro')).toBeNull();
+  });
+
+  it('works out when an old monthly plan ends from its payments', () => {
+    expect(monthlyPaidUntil([])).toBeNull();
+    expect(monthlyPaidUntil([new Date('2026-01-31T00:00:00Z')])).toEqual(new Date('2026-02-28T00:00:00Z'));
+    // A second payment after the first month ended starts a new month from its own date.
+    expect(monthlyPaidUntil([new Date('2026-01-10T00:00:00Z'), new Date('2026-03-05T00:00:00Z')])).toEqual(
+      new Date('2026-04-05T00:00:00Z'),
+    );
   });
 
   it('keeps a bought plan for life; only old monthly payments end', () => {
@@ -231,33 +240,69 @@ describe('PaymentsService', () => {
     });
   });
 
-  it('old monthly plans become plans for life', async () => {
+  it('puts back the end date of old monthly plans (they end after the month paid for)', async () => {
     const { svc, workspaces, payments } = await setup();
-    const until = new Date(Date.now() - 86_400_000);
-    const a = (await workspaces.create({
-      name: 'A',
-      ownerUserId: 'a',
-      plan: 'pro',
-      proUntil: until,
-      periodEnd: until,
-    })) as {
-      _id: Types.ObjectId;
-    };
-    const b = (await workspaces.create({ name: 'B', ownerUserId: 'b', plan: 'free', periodEnd: until })) as {
-      _id: Types.ObjectId;
-    };
-    await payments.create({
-      workspaceId: b._id,
-      sessionId: 'cs_test_old1',
-      kind: 'plan',
-      product: 'pro',
-      amountCents: 2000,
-      status: 'paid',
-    });
-    await svc.migrateToLifetime();
+    const day = 86_400_000;
+    const now = new Date('2026-12-08T12:00:00Z');
+    const make = async (name: string, plan: string, extra: object = {}) =>
+      (
+        (await workspaces.create({
+          name,
+          ownerUserId: name,
+          plan,
+          proUntil: null,
+          periodEnd: now,
+          ...extra,
+        })) as {
+          _id: Types.ObjectId;
+        }
+      )._id;
+    const pay = (workspaceId: Types.ObjectId, at: Date, more: object = {}) =>
+      payments.create({
+        workspaceId,
+        sessionId: `cs_test_${workspaceId}${at.getTime()}`,
+        kind: 'plan',
+        product: 'pro',
+        amountCents: 2000,
+        status: 'paid',
+        paidAt: at,
+        ...more,
+      });
+    // Paid on 20 Nov: still has its month, until 20 Dec.
+    const current = await make('current', 'pro');
+    await pay(current, new Date('2026-11-20T09:00:00Z'));
+    // Paid on 1 Oct: the month is over, back to Free.
+    const over = await make('over', 'pro');
+    await pay(over, new Date('2026-10-01T09:00:00Z'));
+    // Paid twice in a row: two months from the first payment's date.
+    const twice = await make('twice', 'pro');
+    await pay(twice, new Date('2026-11-01T09:00:00Z'));
+    await pay(twice, new Date(Date.parse('2026-11-01T09:00:00Z') + 10 * day));
+    // Bought a plan for life since: left alone.
+    const lifetime = await make('lifetime', 'pro', { planBoughtAt: now });
+    await pay(lifetime, new Date('2026-10-01T09:00:00Z'));
+    await pay(lifetime, now, { fromPlan: 'free' });
+
+    expect(await svc.restoreMonthlyExpiry(now)).toBe(3);
     const get = async (id: Types.ObjectId) => (await workspaces.findById(id).lean()) as unknown as Workspace;
-    expect(await get(a._id)).toMatchObject({ plan: 'pro', proUntil: null });
-    expect(await get(b._id)).toMatchObject({ plan: 'pro', proUntil: null });
+    expect(await get(current)).toMatchObject({ plan: 'pro', proUntil: new Date('2026-12-20T09:00:00Z') });
+    expect(await get(over)).toMatchObject({ plan: 'free', proUntil: new Date('2026-11-01T09:00:00Z') });
+    expect(await get(twice)).toMatchObject({ plan: 'pro', proUntil: new Date('2027-01-01T09:00:00Z') });
+    expect(await get(lifetime)).toMatchObject({ plan: 'pro', proUntil: null });
+    // Running it again changes nothing.
+    expect(await svc.restoreMonthlyExpiry(now)).toBe(0);
+  });
+
+  it('someone on a Personal month paid the old way can keep Personal for life for the full $20', async () => {
+    const { svc, workspaces, ws, pay, doc, plain, checkout, balance } = await setup();
+    const until = new Date(Date.now() + 10 * 86_400_000);
+    await workspaces.updateOne({ _id: ws._id }, { $set: { plan: 'pro', proUntil: until } });
+    const id = await pay({ kind: 'plan', plan: 'pro' });
+    expect((await checkout.retrieve(id)).amountCents).toBe(2000);
+    const r = await svc.confirm(await doc(), id);
+    expect(r).toMatchObject({ status: 'paid', plan: 'pro', credits: 2000 });
+    expect(await plain()).toMatchObject({ plan: 'pro', proUntil: null });
+    expect(await balance()).toBe(2100);
   });
 
   it('ignores a session whose amount does not match the price', async () => {

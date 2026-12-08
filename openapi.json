@@ -8278,7 +8278,7 @@
           "paidUntil": {
             "type": "string",
             "nullable": true,
-            "description": "Always null now: paid plans are bought once and kept for life"
+            "description": "A Personal month paid the old way ends at this moment; null for plans bought for life"
           },
           "boughtAt": {
             "type": "string",

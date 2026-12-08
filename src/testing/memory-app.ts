@@ -92,6 +92,8 @@ import { MemoryModel } from './memory-model.js';
 
 export interface MemoryAppOptions {
   plan?: Plan;
+  /** Accounts start on a Personal month paid the old way, ending this many days from now. */
+  monthDays?: number;
   credits?: number;
   appUrl?: string;
   /** Delay between words of the stand-in model's answers. */
@@ -187,7 +189,8 @@ export async function createMemoryApp(opts: MemoryAppOptions = {}): Promise<INes
     const ws = (await store.Workspace.create({
       name: `${user.name ?? 'My'}’s workspace`,
       ownerUserId: user.id,
-      plan,
+      plan: opts.monthDays ? 'pro' : plan,
+      ...(opts.monthDays ? { proUntil: new Date(Date.now() + opts.monthDays * 86_400_000) } : {}),
       kind: 'personal',
       periodStart: new Date(),
       periodEnd: periodEndFrom(new Date()),
