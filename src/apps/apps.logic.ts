@@ -254,6 +254,7 @@ Front end (shown to the person as a live preview):
 - index.html is the entry. Link other files with relative paths (style.css, app.js, ...).
 - Responsive: works from a 360px phone to a wide desktop.
 - Write real working code, never placeholders or "TODO".
+- Never leave content invisible until a script or a scroll animation runs. If sections fade in on scroll, hide them only under a .js class set in the head, and make them appear on their own within two seconds as well (a CSS animation with a delay), so nothing stays blank when the animation never fires.
 - Pictures the person uploaded are listed with their paths under images/: use them where they ask (and where they clearly fit), never as a background behind text without a dark overlay, and never write, rename or remove them.
 
 Back end (only when the app needs to store shared data, accounts or server logic; not shown in the preview, delivered in the zip):
@@ -270,9 +271,11 @@ ${DESIGN_BRAIN}
 Mobile front end (shown to the person inside a phone frame as a live, clickable preview):
 - Plain HTML, CSS and JavaScript, opened through index.html. No build step, no npm packages, no CDN links. Design for a 390 x 844 phone screen first.
 - Make it feel like a native app: a fixed bottom tab bar (3 to 5 tabs) or a clear top bar with back buttons, full-screen screens that switch with JavaScript (no page reloads), a large title per screen, cards and lists, bottom sheets for actions, and a floating action button where it helps.
+- Never leave a screen blank waiting for a script or an animation: content that animates in must also appear on its own within two seconds.
 - Touch first: tap targets at least 44px, inputs 16px or larger so phones do not zoom, no hover-only actions, momentum scrolling, respect the safe areas with env(safe-area-inset-*).
 - Include a splash or welcome screen when it fits the idea, and make every tab and button lead somewhere real. Keep data in api.js, which uses localStorage with the same function names a real server would have.
 - Write real working code, never placeholders or "TODO".
+- Never leave content invisible until a script or a scroll animation runs. If sections fade in on scroll, hide them only under a .js class set in the head, and make them appear on their own within two seconds as well (a CSS animation with a delay), so nothing stays blank when the animation never fires.
 - Pictures the person uploaded are listed with their paths under images/: use them where they ask (and where they clearly fit), and never write, rename or remove them.
 - README.md must explain in plain words how to open the prototype and how to turn it into real iPhone and Android apps (for example with Capacitor: npm install, npx cap add ios / android, npx cap open).
 
@@ -473,8 +476,32 @@ export function autoFix(files: AppFile[], now = new Date()): string[] {
       changed.add(html.path);
     }
   }
+  // Sections that fade in on scroll start at opacity 0 and wait for the script. When the script
+  // fails or the animation never fires (seen in the preview), everything below the hero stays blank.
+  // A delayed CSS animation shows them anyway; when the script works, they are already visible.
+  for (const f of files) {
+    if (!f.path.endsWith('.css') || f.content.includes('jk-show')) continue;
+    const sels = [...f.content.matchAll(/(^|})\s*([^{}@]+)\{([^}]*)\}/g)]
+      .filter(
+        ([, , sel, body]) =>
+          REVEAL_SELECTOR.test(sel!) &&
+          !NOT_REVEAL.test(sel!) &&
+          /opacity\s*:\s*0(?:[;\s]|$)/.test(body!) &&
+          !/animation/i.test(body!),
+      )
+      .map(([, , sel]) => sel!.trim());
+    if (!sels.length) continue;
+    f.content += `\n/* Shown by itself after a moment if the scroll animation never runs */\n${[...new Set(sels)].join(',')}{animation:jk-show .6s ease 2.5s forwards}\n@keyframes jk-show{to{opacity:1;transform:none}}\n`;
+    changed.add(f.path);
+  }
   return [...changed];
 }
+
+/** Selectors of content that animates in on scroll. */
+const REVEAL_SELECTOR = /reveal|fade|animate|data-anim|\baos\b|data-aos|appear|in-view|inview|scroll/i;
+/** Things that are hidden on purpose until opened: never shown by force. */
+const NOT_REVEAL =
+  /modal|toast|drawer|menu|dropdown|tooltip|overlay|popup|dialog|cart|sheet|backdrop|lightbox|nav|:hover|:focus|\.open|\.active|\.show\b|\.is-|\[open\]|\[hidden\]/i;
 
 export function qualityIssues(files: AppFile[], now = new Date()): string[] {
   const html = files.find((f) => f.path === 'index.html')?.content ?? '';
