@@ -118,6 +118,7 @@ export class AppProgressDto {
   @ApiProperty({ type: String, nullable: true, description: 'The file being written' }) path!: string | null;
   @ApiProperty({ description: 'What is written of that file so far' }) text!: string;
   @ApiProperty({ description: 'What Jack said about this step' }) note!: string;
+  @ApiProperty({ description: 'What Jack is thinking before he writes (the latest part)' }) thinking!: string;
   @ApiProperty() startedAt!: string;
   @ApiProperty({ description: 'When this was saved (about every 2 seconds while writing)' }) at!: string;
 }

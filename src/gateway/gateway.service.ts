@@ -65,6 +65,8 @@ export type GatewayEvent =
       credits: number;
     }
   | { type: 'text'; delta: string }
+  /** What the model is thinking before it writes (a short summary, for showing progress). */
+  | { type: 'thinking'; delta: string }
   | {
       type: 'finish';
       outcome: 'ok' | 'stopped';
@@ -221,6 +223,8 @@ export class GatewayService {
             produced = true;
             written += part.text;
             yield { type: 'text', delta: part.text };
+          } else if (part.type === 'reasoning-delta' && part.text) {
+            yield { type: 'thinking', delta: part.text };
           } else if (part.type === 'finish') {
             tokens = {
               inputTokens: part.totalUsage.inputTokens ?? 0,

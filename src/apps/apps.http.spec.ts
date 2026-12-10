@@ -17,6 +17,7 @@ describe('apps over HTTP', () => {
   const seen: GatewayRequest[] = [];
   let answer = '';
   let hold: Promise<void> | null = null;
+  let thoughts: string[] = [];
   const queue: string[] = [];
   const plans: { system: string; user: string }[] = [];
   const planAnswer = {
@@ -95,6 +96,7 @@ describe('apps over HTTP', () => {
           needed: 30,
           available: 5,
         });
+      for (const t of thoughts) yield { type: 'thinking', delta: t };
       for (let i = 0; i < say.length; i += 9) {
         // A test can hold the answer halfway, to look at the build while it runs.
         if (hold && i >= say.length / 2) await hold;
@@ -180,6 +182,28 @@ describe('apps over HTTP', () => {
     expect(after).toMatchObject({ status: 'ready', progress: null, error: null });
     expect(after.files).toEqual([{ path: 'index.html', size: expect.any(Number) }]);
     await get(b, `/apps/${id}/progress`).expect(404);
+  });
+
+  it('passes on what Jack is thinking before he writes, live and in the saved progress', async () => {
+    const id = (await send(a, 'post', '/apps', { name: 'Think' }).expect(200)).body.id as string;
+    thoughts = ['**Reading the plan** ', 'Choosing a warm palette. '];
+    answer = `<<<FILE index.html>>>\n<h1>Hi</h1>\n${'<p>more</p>\n'.repeat(30)}<<<END>>>\n`;
+    let release!: () => void;
+    hold = new Promise<void>((r) => (release = r));
+    const running = build(a, id, 'a page').then((r) => r);
+    let state: { progress: { thinking: string } | null } | null = null;
+    for (let i = 0; i < 50; i++) {
+      state = (await get(a, `/apps/${id}/progress`).expect(200)).body;
+      if (state?.progress?.thinking) break;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    expect(state?.progress?.thinking).toBe('**Reading the plan** Choosing a warm palette. ');
+    release();
+    hold = null;
+    thoughts = [];
+    const text = (await running).body as string;
+    expect(text).toContain('event: thinking\ndata: {"text":"Choosing a warm palette. "}');
+    expect((await get(a, `/apps/${id}/progress`).expect(200)).body.status).toBe('ready');
   });
 
   it('makes a change by editing only the changed parts, and writes the file whole if an edit misses', async () => {
