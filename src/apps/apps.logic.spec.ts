@@ -147,6 +147,28 @@ describe('autoFix', () => {
     expect(files[1]!.content.startsWith('[hidden]{display:none!important}')).toBe(true);
     expect(autoFix(files, now)).toEqual([]);
   });
+
+  it('makes scroll-reveal sections appear by themselves, but leaves menus and pop-ups hidden', () => {
+    const css = [
+      '.js [data-reveal]{opacity:0;transform:translateY(18px);transition:opacity .5s}',
+      '.js [data-reveal].revealed{opacity:1;transform:none}',
+      '.fade-up{opacity:0}',
+      '.modal{opacity:0;pointer-events:none}',
+      '.menu.reveal-panel{opacity:0}',
+      '.toast{opacity:0}',
+      '.hero-fade{opacity:0;animation:rise .4s .1s forwards}',
+    ].join('\n');
+    const files = [
+      { path: 'index.html', content: '<head></head><section data-reveal>Hi</section>' },
+      { path: 'styles.css', content: css },
+    ];
+    expect(autoFix(files)).toEqual(['styles.css']);
+    const added = files[1]!.content.slice(css.length);
+    expect(added).toContain('.js [data-reveal],.fade-up{animation:jk-show .6s ease 2.5s forwards}');
+    expect(added).toContain('@keyframes jk-show{to{opacity:1;transform:none}}');
+    expect(added).not.toMatch(/modal|menu|toast|hero-fade/);
+    expect(autoFix(files)).toEqual([]); // once only
+  });
 });
 
 describe('upsertFile', () => {
