@@ -152,6 +152,32 @@ describe('GatewayService', () => {
     expect(credits.calls.at(-1)).toEqual({ op: 'release' });
   });
 
+  it('asks the model to think briefly when the work is mostly writing', async () => {
+    const answer = (): LanguageModelV4StreamPart[] => [
+      { type: 'text-start', id: '1' },
+      { type: 'text-delta', id: '1', delta: 'Hi' },
+      { type: 'text-end', id: '1' },
+      {
+        type: 'finish',
+        finishReason: { unified: 'stop', raw: 'stop' },
+        usage: {
+          inputTokens: { total: 5, noCache: 5, cacheRead: 0, cacheWrite: 0 },
+          outputTokens: { total: 2, text: 2, reasoning: 0 },
+        },
+      },
+    ];
+    const lm = new MockLanguageModelV4({
+      doStream: async () => ({ stream: convertArrayToReadableStream(answer()) }),
+    });
+    const { gw } = setup({ lm: () => lm });
+    await collect(gw.stream(req({ effort: 'low' })));
+    expect(lm.doStreamCalls[0]!.providerOptions).toEqual({
+      openrouter: { reasoning: { effort: 'low', exclude: true } },
+    });
+    await collect(gw.stream(req({ key: 'k2' })));
+    expect(lm.doStreamCalls[1]!.providerOptions).toBeUndefined();
+  });
+
   it('a model that goes quiet mid-answer fails after the idle limit instead of hanging', async () => {
     const lm = new MockLanguageModelV4({
       doStream: async () => ({

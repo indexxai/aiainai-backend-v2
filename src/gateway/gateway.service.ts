@@ -33,6 +33,13 @@ export interface GatewayRequest {
   /** Give up sooner than usual when the model sends nothing for this long (MODEL_IDLE_MS, 2 minutes, still caps it). */
   idleMs?: number;
   /**
+   * How hard the model thinks before it writes. Newer models (Claude Sonnet 5 and later) think at
+   * "high" unless told otherwise: a minute or more of silence before the first word, and hidden
+   * thinking tokens that are paid for. Work that is mostly writing (code, a long file) asks for
+   * "low". Only models that think are affected; the others ignore it.
+   */
+  effort?: 'low' | 'medium' | 'high';
+  /**
    * Credits for this call instead of the model's per-message price (e.g. a document costs the
    * model price × a length factor). `onStop` decides the charge when stopped part-way.
    */
@@ -184,6 +191,9 @@ export class GatewayService {
           abortSignal: upstream.signal,
           maxOutputTokens: req.maxOutputTokens,
           maxRetries: 1,
+          ...(req.effort && {
+            providerOptions: { openrouter: { reasoning: { effort: req.effort, exclude: true } } },
+          }),
         });
 
         let aborted = false;
@@ -338,6 +348,9 @@ export class GatewayService {
           abortSignal: req.abortSignal,
           maxOutputTokens: req.maxOutputTokens,
           maxRetries: 1,
+          ...(req.effort && {
+            providerOptions: { openrouter: { reasoning: { effort: req.effort, exclude: true } } },
+          }),
         });
         const tokens = {
           inputTokens: result.totalUsage.inputTokens ?? 0,

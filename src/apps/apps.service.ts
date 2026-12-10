@@ -805,6 +805,9 @@ export class AppsService {
         maxOutputTokens: 24_000,
         // Writing code, a model is never quiet for long: a minute of nothing means it has stalled.
         idleMs: BUILD_IDLE_MS,
+        // The plan is already made: think briefly and start writing. At the default ("high") Claude
+        // Sonnet thought for over a minute before the first line, and the thinking was paid for.
+        effort: 'low',
         // Charged by size: what this pass is expected to write is held, what it really used is charged.
         meter: {
           hold: (m) => passCredits(m, { outputTokens: expectedOut, inputTokens: read }),
