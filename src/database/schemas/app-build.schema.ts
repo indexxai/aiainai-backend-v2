@@ -54,6 +54,8 @@ export interface AppBuildProgress {
   text: string;
   /** What Jack said about this step. */
   note: string;
+  /** What Jack is thinking before he writes (the end of it), so the page shows he is busy. */
+  thinking?: string;
   startedAt: Date;
   at: Date;
 }

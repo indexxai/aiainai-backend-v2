@@ -427,7 +427,7 @@ export class ChatsService {
               { $set: { content: run.prefix && text ? run.prefix + text : run.prefix || text } },
             );
           }
-        } else {
+        } else if (e.type === 'finish') {
           credits = e.credits;
           status = e.outcome === 'ok' ? 'complete' : 'stopped';
         }

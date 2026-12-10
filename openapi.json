@@ -9347,6 +9347,10 @@
             "type": "string",
             "description": "What Jack said about this step"
           },
+          "thinking": {
+            "type": "string",
+            "description": "What Jack is thinking before he writes (the latest part)"
+          },
           "startedAt": {
             "type": "string"
           },
@@ -9360,6 +9364,7 @@
           "path",
           "text",
           "note",
+          "thinking",
           "startedAt",
           "at"
         ]

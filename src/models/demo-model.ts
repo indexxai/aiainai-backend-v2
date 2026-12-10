@@ -42,6 +42,7 @@ export class DemoLanguageModel implements LanguageModelV4 {
   async doStream(options: LanguageModelV4CallOptions) {
     DemoLanguageModel.remember(options);
     const text = this.answer(options);
+    const building = isBuild(options);
     const all = text.match(/\S+\s*/g) ?? [text];
     // Four words per tick keeps the typing feel without making a long page take half a minute.
     const words = Array.from({ length: Math.ceil(all.length / 4) }, (_, i) =>
@@ -52,6 +53,21 @@ export class DemoLanguageModel implements LanguageModelV4 {
     const stream = new ReadableStream<LanguageModelV4StreamPart>({
       async start(controller) {
         controller.enqueue({ type: 'stream-start', warnings: [] });
+        // Real models think before they write (a minute or more for a new site); DEMO_THINK_MS
+        // plays that part so the page can be tried with it.
+        const think = building ? Number(process.env.DEMO_THINK_MS) || 0 : 0;
+        if (think > 0) {
+          controller.enqueue({ type: 'reasoning-start', id: 'r0' });
+          for (const line of DEMO_THOUGHTS) {
+            await new Promise((r) => setTimeout(r, think / DEMO_THOUGHTS.length));
+            if (signal?.aborted) {
+              controller.error(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+              return;
+            }
+            controller.enqueue({ type: 'reasoning-delta', id: 'r0', delta: line });
+          }
+          controller.enqueue({ type: 'reasoning-end', id: 'r0' });
+        }
         controller.enqueue({ type: 'text-start', id: 't0' });
         for (const w of words) {
           if (signal?.aborted) {
@@ -94,6 +110,20 @@ export class DemoLanguageModel implements LanguageModelV4 {
       .filter(Boolean)
       .join('\n\n');
   }
+}
+
+const DEMO_THOUGHTS = [
+  '**Reading the plan**\n\nThe page needs a menu, opening hours and an order form. ',
+  'Choosing a warm palette and a friendly serif for headings. ',
+  'Sketching the layout: a hero with the main button, then the menu in groups. ',
+  'Planning the order form so it is short and easy on a phone. ',
+];
+
+function isBuild(options: LanguageModelV4CallOptions): boolean {
+  const system = options.prompt.find((m) => m.role === 'system');
+  return (
+    sampleBuild(typeof system?.content === 'string' ? system.content : '', lastUserText(options)) !== null
+  );
 }
 
 function lastUserText(options: LanguageModelV4CallOptions): string {
