@@ -763,6 +763,9 @@ export class AppsService {
       this: AppsService,
       request: string,
       expectedOut: number,
+      // The pass that designs the site (or makes the person's change) thinks a little; finishing a
+      // cut-off file and fixing what the checks found only need to write.
+      effort: 'low' | 'medium' = 'low',
     ): AsyncGenerator<SseEvent> {
       const parser = new BuildParser();
       const prompt = buildPrompt(files, request, app.brief, seed, picsText);
@@ -805,9 +808,10 @@ export class AppsService {
         maxOutputTokens: 24_000,
         // Writing code, a model is never quiet for long: a minute of nothing means it has stalled.
         idleMs: BUILD_IDLE_MS,
-        // The plan is already made: think briefly and start writing. At the default ("high") Claude
-        // Sonnet thought for over a minute before the first line, and the thinking was paid for.
-        effort: 'low',
+        // The plan is already made, so the model need not think for long before writing. At the
+        // default ("high") Claude Sonnet thought for over a minute before the first line, and the
+        // thinking was paid for. "medium" keeps the design work careful; "low" is for the rest.
+        effort,
         // Charged by size: what this pass is expected to write is held, what it really used is charged.
         meter: {
           hold: (m) => passCredits(m, { outputTokens: expectedOut, inputTokens: read }),
@@ -849,7 +853,11 @@ export class AppsService {
       yield* beginStep(
         resuming ? 'Finishing the build' : fresh ? `Building the whole ${noun}` : 'Making your change',
       );
-      yield* pass(request, fresh ? expectedBuildOut(app.brief, app.kind) : expectedChangeOut(files));
+      yield* pass(
+        request,
+        fresh ? expectedBuildOut(app.brief, app.kind) : expectedChangeOut(files),
+        resuming ? 'low' : 'medium',
+      );
       // Ran out of room mid-file: one more go for that file, written more compactly.
       if (cut) {
         const file = cut;
