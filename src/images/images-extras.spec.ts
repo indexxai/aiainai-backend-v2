@@ -2,7 +2,7 @@ import { Logger } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import sharp from 'sharp';
 import { Types, type Connection, type Model } from 'mongoose';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Env } from '../config/env.js';
 import type { CreditsService } from '../credits/credits.service.js';
 import { ImageGenerationSchema, type ImageGeneration } from '../database/schemas/image.schema.js';
@@ -52,7 +52,7 @@ function setup(plan: 'free' | 'pro' = 'pro', balance = 100) {
     const g = await svc.create(actor, { prompt: 'A desk by a window at sunrise', ratio: '1:1', count: 1 });
     return settled(g.id);
   };
-  return { svc, actor, balanceOf, settled, first, usage };
+  return { svc, actor, balanceOf, settled, first, usage, gateway };
 }
 
 const boxMask = (w: number, h: number) =>
@@ -163,6 +163,74 @@ describe('image extras', () => {
         reference: { id: 'a'.repeat(24), use: 'style' },
       }),
     ).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it('sends 1, 2, 3 or 4 reference images to the model, in order, each with what to take from it', async () => {
+    const { svc, actor, settled, gateway } = setup('pro', 1000);
+    const colours = ['#c33', '#3c3', '#33c', '#cc3'];
+    const refs = [];
+    for (const [i, c] of colours.entries()) {
+      const photo = await sharp({ create: { width: 300 + i, height: 200, channels: 3, background: c } })
+        .png()
+        .toBuffer();
+      refs.push(await svc.uploadReference(actor, photo, `ref-${i + 1}.png`));
+    }
+    const uses = ['style', 'subject', 'layout', 'style'] as const;
+    const sent = vi.spyOn(gateway, 'imageBatch');
+    for (let n = 1; n <= 4; n++) {
+      sent.mockClear();
+      const g = await settled(
+        (
+          await svc.create(actor, {
+            prompt: 'A product shot on a beach',
+            ratio: '1:1',
+            count: 1,
+            references: refs.slice(0, n).map((r, i) => ({ id: r.id, use: uses[i]! })),
+          })
+        ).id,
+      );
+      expect(g.status).toBe('done');
+      expect(g.references.map((r) => r.name)).toEqual(refs.slice(0, n).map((r) => r.name));
+      expect(g.reference).toMatchObject({ name: 'ref-1.png', use: 'style' });
+      const req = sent.mock.calls[0]![0];
+      // Every picture reaches the model, in the order they were added (told apart by their width).
+      expect(req.images).toHaveLength(n);
+      const widths = await Promise.all(
+        req.images!.map(async (im) => (await sharp(im.bytes).metadata()).width),
+      );
+      expect(widths).toEqual([300, 301, 302, 303].slice(0, n));
+      if (n === 1) expect(req.prompt).toMatch(/^Use the attached image only for its style/);
+      else {
+        expect(req.prompt).toContain(`${n} reference images are attached, in this order`);
+        for (let i = 1; i <= n; i++) expect(req.prompt).toContain(`- Image ${i}: `);
+        expect(req.prompt).toContain('- Image 2: keep its main subject recognisable');
+        expect(req.prompt).toContain('A product shot on a beach');
+      }
+    }
+    // More than four, or the same picture twice.
+    await expect(
+      svc.create(actor, {
+        prompt: 'x y z',
+        ratio: '1:1',
+        count: 1,
+        references: [...refs, refs[0]!, { ...refs[1]!, id: 'b'.repeat(24) }].map((r) => ({
+          id: r.id,
+          use: 'style',
+        })),
+      }),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+    sent.mockClear();
+    await settled(
+      (
+        await svc.create(actor, {
+          prompt: 'x y z',
+          ratio: '1:1',
+          count: 1,
+          references: [refs[0]!, refs[0]!].map((r) => ({ id: r.id, use: 'style' })),
+        })
+      ).id,
+    );
+    expect(sent.mock.calls[0]![0].images).toHaveLength(1);
   });
 
   it('improves a prompt for free', async () => {

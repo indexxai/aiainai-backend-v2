@@ -21,7 +21,17 @@ export class CreateImagesDto {
   @ApiPropertyOptional() hd?: boolean;
   @ApiPropertyOptional({ enum: IMAGE_STYLES }) style?: (typeof IMAGE_STYLES)[number];
   @ApiPropertyOptional({ maxLength: 300, description: 'Things to leave out' }) negative?: string;
-  @ApiPropertyOptional({ type: ReferenceInputDto }) reference?: ReferenceInputDto;
+  @ApiPropertyOptional({
+    type: ReferenceInputDto,
+    description: 'One reference (older clients); use references',
+  })
+  reference?: ReferenceInputDto;
+  @ApiPropertyOptional({
+    type: [ReferenceInputDto],
+    maxItems: 4,
+    description: 'Up to 4 reference images, in order, each with what it should guide',
+  })
+  references?: ReferenceInputDto[];
 }
 
 export class ReferenceDto {
@@ -123,7 +133,10 @@ export class ImageGenerationDto {
   @ApiProperty({ enum: IMAGE_KINDS }) kind!: (typeof IMAGE_KINDS)[number];
   @ApiProperty({ type: ImageSourceDto, nullable: true, description: 'The image this was made from' })
   source!: ImageSourceDto | null;
-  @ApiProperty({ type: ImageReferenceDto, nullable: true }) reference!: ImageReferenceDto | null;
+  @ApiProperty({ type: ImageReferenceDto, nullable: true, description: 'The first reference image' })
+  reference!: ImageReferenceDto | null;
+  @ApiProperty({ type: [ImageReferenceDto], description: 'Every reference image used, in order' })
+  references!: ImageReferenceDto[];
   @ApiProperty({ type: ImageErrorDto, nullable: true }) error!: ImageErrorDto | null;
   @ApiProperty() createdAt!: string;
   @ApiProperty() updatedAt!: string;

@@ -50,6 +50,8 @@ export interface CreateImages {
   negative?: string;
   /** An uploaded reference image (POST /api/images/references) and what it should guide. */
   reference?: { id: string; use: ReferenceUse };
+  /** Up to 4 reference images, in order (takes the place of `reference`). */
+  references?: { id: string; use: ReferenceUse }[];
   /** Jack (in a conversation) or an AI Crews agent asked for these; unset: the person. */
   madeBy?: 'jack' | 'team';
 }
@@ -60,6 +62,8 @@ type ReferenceUse = (typeof REFERENCE_USES)[number];
 const improveSchema = z.object({ prompt: z.string() });
 /** Reference uploads: JPG, PNG or WebP up to 20 MB; stored as PNG, at most 2048 px on the long side. */
 export const MAX_REFERENCE_BYTES = 20 * 1024 * 1024;
+/** How many reference images one request can use. */
+export const MAX_REFERENCES = 4;
 const REFERENCE_PX = 2048;
 
 const PAGE = 20;
@@ -109,12 +113,24 @@ export class ImagesService implements OnModuleInit, OnModuleDestroy {
   async create(actor: Actor, input: CreateImages): Promise<ImageGenerationDto> {
     const style = input.style ?? 'none';
     const model = input.model ?? AUTO;
-    const ref = input.reference ? await this.loadReference(actor, input.reference.id) : null;
+    const asked = (input.references?.length ? input.references : input.reference ? [input.reference] : [])
+      // The same picture twice is sent once.
+      .filter((r, i, all) => all.findIndex((x) => x.id === r.id) === i);
+    if (asked.length > MAX_REFERENCES)
+      throw new AppError(
+        'validation_failed',
+        `Use up to ${MAX_REFERENCES} reference images.`,
+        HttpStatus.UNPROCESSABLE_ENTITY,
+      );
+    const refs = await Promise.all(
+      asked.map(async (r) => ({ ...(await this.loadReference(actor, r.id)), use: r.use })),
+    );
     // Plan / availability errors now, before anything is saved.
     await this.models.resolveImage(model, actor.plan, {
       style,
-      needsImageInput: !!ref,
+      needsImageInput: refs.length > 0,
     });
+    const saved = refs.map(({ key, name, use }) => ({ key, name, use }));
     return this.startBatch(
       actor,
       {
@@ -126,14 +142,20 @@ export class ImagesService implements OnModuleInit, OnModuleDestroy {
         count: input.count,
         hd: !!input.hd,
         style,
-        reference: ref && input.reference ? { key: ref.key, name: ref.name, use: input.reference.use } : null,
+        reference: saved[0] ?? null,
+        references: saved.length ? saved : undefined,
         madeBy: input.madeBy,
       },
       {
-        prompt: ref
-          ? referencePrompt(input.prompt, input.reference!.use, style, input.negative ?? '')
+        prompt: refs.length
+          ? referencePrompt(
+              input.prompt,
+              refs.map((r) => r.use),
+              style,
+              input.negative ?? '',
+            )
           : imagePrompt(input.prompt, style, input.negative ?? ''),
-        images: ref ? [{ bytes: ref.bytes, mediaType: 'image/png' }] : undefined,
+        images: refs.length ? refs.map((r) => ({ bytes: r.bytes, mediaType: 'image/png' })) : undefined,
       },
     );
   }
@@ -388,6 +410,7 @@ export class ImagesService implements OnModuleInit, OnModuleDestroy {
       hd: boolean;
       style: ImageStyle;
       reference?: { key: string; name: string; use: ReferenceUse } | null;
+      references?: { key: string; name: string; use: ReferenceUse }[];
       madeBy?: 'jack' | 'team';
     },
     send: { prompt: string; images?: { bytes: Buffer; mediaType: string }[]; mask?: Buffer },
@@ -717,6 +740,10 @@ export class ImagesService implements OnModuleInit, OnModuleDestroy {
       kind: g.kind ?? 'generate',
       source: g.source ? { id: String(g.source.id), index: g.source.index } : null,
       reference: g.reference ? { name: g.reference.name, use: g.reference.use } : null,
+      references: (g.references?.length ? g.references : g.reference ? [g.reference] : []).map((r) => ({
+        name: r.name,
+        use: r.use,
+      })),
       error: g.error ?? null,
       createdAt: new Date(g.createdAt).toISOString(),
       updatedAt: new Date(g.updatedAt).toISOString(),

@@ -45,14 +45,36 @@ const REFERENCE_TEXT = {
     'Keep the main subject of the attached image recognisable (same object, product or character). Place it as the description says.',
 } as const;
 
+/**
+ * The prompt with reference images. One: what to take from it. Several: each image by its number,
+ * in the order they are attached, and what to take from each, so the model uses every one.
+ */
 export function referencePrompt(
   prompt: string,
-  use: keyof typeof REFERENCE_TEXT,
+  uses: ReferenceUse | ReferenceUse[],
   style: ImageStyle,
   negative: string,
 ): string {
-  return `${REFERENCE_TEXT[use]} ${imagePrompt(prompt, style, negative)}`;
+  const list = Array.isArray(uses) ? uses : [uses];
+  if (list.length <= 1)
+    return `${REFERENCE_TEXT[list[0] ?? 'style']} ${imagePrompt(prompt, style, negative)}`;
+  const lines = list.map((u, i) => `- Image ${i + 1}: ${REFERENCE_EACH[u]}`);
+  return [
+    `${list.length} reference images are attached, in this order. Use every one of them as described:`,
+    ...lines,
+    'Combine them into one new image as the description says.',
+    imagePrompt(prompt, style, negative),
+  ].join('\n');
 }
+
+type ReferenceUse = keyof typeof REFERENCE_TEXT;
+
+/** What to take from one of several reference images. */
+const REFERENCE_EACH: Record<ReferenceUse, string> = {
+  style: 'use only its style (colours, light, texture and mood), not its content.',
+  layout: 'keep its composition and layout (where things are, the camera angle).',
+  subject: 'keep its main subject recognisable (the same object, product, person or character).',
+};
 
 export function variationPrompt(original: string): string {
   return `Make a new variation of the attached image. Keep the subject, setting and style close to it, but vary the details, pose and framing. It shows: ${original.trim()}`;
