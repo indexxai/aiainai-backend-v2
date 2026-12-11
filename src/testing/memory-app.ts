@@ -150,6 +150,9 @@ export async function createMemoryApp(opts: MemoryAppOptions = {}): Promise<INes
   const openaiModels: Record<string, string> = {
     gpt: process.env.OPENAI_GPT_MODEL || 'gpt-4o',
     'gpt-mini': process.env.OPENAI_GPT_MINI_MODEL || 'gpt-4o-mini',
+    // Real pictures too, and the model that takes reference pictures (as on the live site).
+    // OPENAI_IMAGE_MODEL picks another one; without it, images would have no model at all here.
+    'gpt-image': process.env.OPENAI_IMAGE_MODEL || 'gpt-image-1',
   };
   const realKey = !!process.env.OPENAI_API_KEY;
   // Claude Sonnet (what Websites & apps use) through Anthropic directly or through OpenRouter.
