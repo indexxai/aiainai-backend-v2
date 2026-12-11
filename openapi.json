@@ -7283,7 +7283,20 @@
             "description": "Things to leave out"
           },
           "reference": {
-            "$ref": "#/components/schemas/ReferenceInputDto"
+            "description": "One reference (older clients); use references",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ReferenceInputDto"
+              }
+            ]
+          },
+          "references": {
+            "maxItems": 4,
+            "description": "Up to 4 reference images, in order, each with what it should guide",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReferenceInputDto"
+            }
           }
         },
         "required": [
@@ -7482,12 +7495,20 @@
           },
           "reference": {
             "nullable": true,
+            "description": "The first reference image",
             "type": "object",
             "allOf": [
               {
                 "$ref": "#/components/schemas/ImageReferenceDto"
               }
             ]
+          },
+          "references": {
+            "description": "Every reference image used, in order",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImageReferenceDto"
+            }
           },
           "error": {
             "nullable": true,
@@ -7524,6 +7545,7 @@
           "kind",
           "source",
           "reference",
+          "references",
           "error",
           "createdAt",
           "updatedAt"
