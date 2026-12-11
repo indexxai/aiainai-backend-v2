@@ -436,6 +436,7 @@ export const PLAYBOOKS: Playbook[] = [
       'Product cards with price and an Add button',
       'Delivery and returns information',
       'A basket indicator',
+      'When the plan has a product page, cart, checkout or payment: each is its own page file and the whole flow works, from Add to cart to an order confirmation',
     ],
     avoid: ['Long essays', 'Hidden prices'],
     products: [

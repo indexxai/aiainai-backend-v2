@@ -14,7 +14,7 @@ describe('builder pricing (by size)', () => {
       ({ pages: Array.from({ length: n }, (_, i) => ({ name: `P${i}`, what: '' })) }) as never;
     expect(expectedBuildOut(brief(1))).toBe(8_500);
     expect(expectedBuildOut(brief(4))).toBe(16_000);
-    expect(expectedBuildOut(brief(12))).toBe(24_000);
+    expect(expectedBuildOut(brief(12))).toBe(30_000);
     // Changes are sent as edits: about a third of the page, at least 2,000 tokens.
     expect(expectedChangeOut([])).toBe(2_000);
     expect(expectedChangeOut([{ path: 'index.html', content: 'x'.repeat(40_000) }])).toBe(3_500);

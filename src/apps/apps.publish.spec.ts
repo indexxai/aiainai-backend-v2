@@ -71,6 +71,37 @@ describe('serving files', () => {
     )![1]!;
     expect(() => new Function(script)).not.toThrow();
   });
+  it('gives pages storage that carries over to the next page when the sandbox has none', () => {
+    const scripts = [
+      ...injectBase('<head></head>', 'a', 'b').matchAll(/<script data-jack-site>([\s\S]*?)<\/script>/g),
+    ];
+    const shim = scripts.find((m) => m[1]!.includes('jkstore:'))![1]!;
+    // A sandboxed page: reading localStorage throws. window.name is what the tab keeps.
+    const page = (name: string) => {
+      const w = { name } as Record<string, unknown> & { name: string };
+      Object.defineProperty(w, 'localStorage', {
+        configurable: true,
+        get() {
+          throw new Error('SecurityError');
+        },
+      });
+      new Function('window', 'Proxy', 'Object', 'JSON', shim)(w, Proxy, Object, JSON);
+      return w as unknown as { name: string; localStorage: Storage; sessionStorage: Storage };
+    };
+    const product = page('');
+    product.localStorage.setItem('cart', '[{"id":"pro","qty":2}]');
+    product.sessionStorage.setItem('step', 'checkout');
+    const checkout = page(product.name);
+    expect(checkout.localStorage.getItem('cart')).toBe('[{"id":"pro","qty":2}]');
+    expect(checkout.sessionStorage.getItem('step')).toBe('checkout');
+    expect(checkout.localStorage.length).toBe(1);
+    checkout.localStorage.removeItem('cart');
+    expect(page(checkout.name).localStorage.getItem('cart')).toBeNull();
+    // Real storage that works is left alone.
+    const ok = { name: '', localStorage: { getItem: () => null } };
+    new Function('window', shim)(ok);
+    expect(ok.name).toBe('');
+  });
   it('knows when the live copy is behind', () => {
     expect(sameFiles(files, [...files].reverse())).toBe(true);
     expect(sameFiles(files, files.slice(1))).toBe(false);

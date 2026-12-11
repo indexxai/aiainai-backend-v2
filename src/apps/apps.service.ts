@@ -802,9 +802,10 @@ export class AppsService {
         ref: { kind: 'app', id: id.toHexString() },
         requestId,
         abortSignal: signal,
-        // A new site is asked to stay near 60k characters (~16k tokens). The provider reserves credit for
-        // the whole allowance up front, so it is not larger than needed; a cut-off file gets one more go.
-        maxOutputTokens: 24_000,
+        // Room for the thinking before the code (it counts against this) and a site of several pages.
+        // At 24,000 a new site often ran out mid-file and needed an extra "Finishing" pass, a minute
+        // or more of waiting. What the person is charged follows what was really written (meter).
+        maxOutputTokens: 64_000,
         // Writing code, a model is never quiet for long: a minute of nothing means it has stalled.
         idleMs: BUILD_IDLE_MS,
         // Charged by size: what this pass is expected to write is held, what it really used is charged.
