@@ -10,7 +10,7 @@ import type { UsageEvent } from '../database/schemas/usage-event.schema.js';
 import { DemoLanguageModel } from '../models/demo-model.js';
 import { MODEL_SEED } from '../models/registry.seed.js';
 import { modelsService, seedRows } from '../testing/fake-models.js';
-import { GatewayService, type GatewayEvent, type GatewayRequest } from './gateway.service.js';
+import { GatewayService, outputRoom, type GatewayEvent, type GatewayRequest } from './gateway.service.js';
 
 /** In-memory stand-in for the credits ledger: enough to check hold → settle/release. */
 function fakeCredits(balance: number) {
@@ -338,5 +338,16 @@ describe('GatewayService', () => {
     expect(events.at(-1)).toMatchObject({ type: 'finish', outcome: 'stopped', credits: 0 });
     expect(credits.calls.at(-1)).toEqual({ op: 'release' });
     expect(usage[0]).toMatchObject({ outcome: 'stopped', credits: 0 });
+  });
+});
+
+describe('outputRoom', () => {
+  it('lets Claude, GPT and Gemini write up to 64,000 tokens and keeps other models at 24,000', () => {
+    expect(outputRoom(64_000, 'Anthropic')).toBe(64_000);
+    expect(outputRoom(64_000, 'OpenAI')).toBe(64_000);
+    expect(outputRoom(90_000, 'Google')).toBe(64_000);
+    expect(outputRoom(64_000, 'DeepSeek')).toBe(24_000);
+    expect(outputRoom(2_500, 'Qwen')).toBe(2_500);
+    expect(outputRoom(undefined, 'Anthropic')).toBeUndefined();
   });
 });

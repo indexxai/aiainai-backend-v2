@@ -26,13 +26,13 @@ export function passCredits(model: { credits: number }, usage: Usage): number {
   return Math.max(model.credits, Math.ceil(factor * raw));
 }
 
-/** What a first build of this plan should write: about 6,000 tokens plus 2,500 a page, at most 24,000. */
+/** What a first build of this plan should write: about 6,000 tokens plus 2,500 a page, at most 30,000. */
 export function expectedBuildOut(
   brief: Brief | null | undefined,
   kind: 'website' | 'mobile' = 'website',
 ): number {
   const pages = Math.max(1, brief?.pages.length ?? 4);
-  return Math.min(24_000, (kind === 'mobile' ? 7_000 : 6_000) + pages * 2_500);
+  return Math.min(30_000, (kind === 'mobile' ? 7_000 : 6_000) + pages * 2_500);
 }
 
 /** A change rewrites the files it touches in full: usually the page, sometimes the styles too. */

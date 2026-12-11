@@ -2,7 +2,7 @@ import { zodSchema } from 'ai';
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fromPlanOutput, planOutputSchema } from './apps.brief.js';
-import { buildPrompt, looksPartial, qualityIssues } from './apps.logic.js';
+import { BUILD_SYSTEM, buildPrompt, looksPartial, qualityIssues } from './apps.logic.js';
 
 /** Every property of every object must be required: OpenAI's strict structured output refuses the schema otherwise. */
 function notRequired(node: unknown, path = ''): string[] {
@@ -224,5 +224,39 @@ describe('partial files from the model', () => {
       looksPartial('let a=1;\n'.repeat(50), '// keep existing items in storage\nlet a=1;\n'.repeat(50)),
     ).toBe(false);
     expect(looksPartial('short', 'x')).toBe(false);
+  });
+});
+
+describe('sites with steps (shop, booking)', () => {
+  it('asks for each step as its own page file, sharing data through localStorage', () => {
+    const prompt = BUILD_SYSTEM;
+    expect(prompt).toMatch(/STEP people go through gets its own HTML file/);
+    expect(prompt).toMatch(/through localStorage/);
+    expect(prompt).toMatch(/Add to cart .*→ cart .*→ checkout .*→ payment .*→ confirmation/);
+  });
+
+  it('finds pages that are linked to but were never written, on any page', () => {
+    const page = (body: string) => `<html><head></head><body>${body}</body></html>`;
+    const files = [
+      {
+        path: 'index.html',
+        content: page('<nav><a href="product.html">Product</a><a href="cart.html">Cart</a></nav>'),
+      },
+      { path: 'product.html', content: page('<a href="cart.html">Cart</a>') },
+      {
+        path: 'cart.html',
+        content: page(
+          '<button onclick="location.href=\'checkout.html\'">Checkout</button><a href="index.html#faq">FAQ</a>',
+        ),
+      },
+      { path: 'app.js', content: "form.onsubmit = () => { location.href = 'payment.html' }" },
+    ];
+    const issues = qualityIssues(files).join('\n');
+    expect(issues).toContain('never written');
+    expect(issues).toContain('checkout.html');
+    expect(issues).toContain('payment.html');
+    expect(issues).not.toMatch(/never written[^\n]*\b(?:cart|product|index)\.html/);
+    files.push({ path: 'checkout.html', content: page('') }, { path: 'payment.html', content: page('') });
+    expect(qualityIssues(files).join('\n')).not.toContain('never written');
   });
 });

@@ -191,7 +191,7 @@ export class GatewayService {
           system: req.system,
           messages: req.messages,
           abortSignal: upstream.signal,
-          maxOutputTokens: req.maxOutputTokens,
+          maxOutputTokens: outputRoom(req.maxOutputTokens, model.provider),
           maxRetries: 1,
           ...(req.effort && {
             providerOptions: { openrouter: { reasoning: { effort: req.effort, exclude: true } } },
@@ -350,7 +350,7 @@ export class GatewayService {
           messages: req.messages,
           output: Output.object({ schema: req.schema }),
           abortSignal: req.abortSignal,
-          maxOutputTokens: req.maxOutputTokens,
+          maxOutputTokens: outputRoom(req.maxOutputTokens, model.provider),
           maxRetries: 1,
           ...(req.effort && {
             providerOptions: { openrouter: { reasoning: { effort: req.effort, exclude: true } } },
@@ -815,4 +815,14 @@ function toGatewayError(err: unknown): AppError {
     'The model didn’t answer. No credits were used; please try again.',
     503,
   );
+}
+
+/**
+ * How much a model may write in one answer. Claude, GPT and Gemini write up to 64,000 tokens; other
+ * models are kept to 24,000, which every provider accepts (a larger ask can be refused outright).
+ */
+export function outputRoom(asked: number | undefined, provider: string): number | undefined {
+  if (asked === undefined) return undefined;
+  const big = /^(?:anthropic|openai|google)$/i.test(provider.trim());
+  return Math.min(asked, big ? 64_000 : 24_000);
 }

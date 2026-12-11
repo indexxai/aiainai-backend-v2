@@ -141,9 +141,24 @@ export function resolveFile(files: AppFile[], rest: string): AppFile | null {
 }
 
 /**
+ * Storage for a page that has no storage of its own. Live sites are sandboxed (no identity, so they
+ * can never read a visitor's Jack cookies), and there localStorage throws: a cart saved on the
+ * product page was lost on the way to checkout. This keeps localStorage and sessionStorage in
+ * window.name, which a tab keeps from page to page. It does nothing where real storage works.
+ * The preview has the same code (frontend src/lib/apps/preview.ts): keep the two the same.
+ */
+export const STORAGE_SHIM = `(function(){try{window.localStorage.getItem('jk');return}catch(e){}
+var P='jkstore:',d={l:{},s:{}};try{if(window.name.indexOf(P)===0){var o=JSON.parse(window.name.slice(P.length));if(o&&o.l&&o.s)d=o}}catch(e){}
+var save=function(){try{window.name=P+JSON.stringify(d)}catch(e){}};
+var make=function(k){var m=d[k],api={getItem:function(n){n=String(n);return Object.prototype.hasOwnProperty.call(m,n)?m[n]:null},setItem:function(n,v){m[String(n)]=String(v);save()},removeItem:function(n){delete m[String(n)];save()},clear:function(){for(var n in m)delete m[n];save()},key:function(i){return Object.keys(m)[i]||null}};
+return typeof Proxy==='function'?new Proxy(api,{get:function(t,n){if(n==='length')return Object.keys(m).length;if(n in t)return t[n];return typeof n==='string'?t.getItem(n):undefined},set:function(t,n,v){t.setItem(n,v);return true},deleteProperty:function(t,n){t.removeItem(n);return true},has:function(t,n){return n in t||Object.prototype.hasOwnProperty.call(m,n)},ownKeys:function(){return Object.keys(m)},getOwnPropertyDescriptor:function(t,n){if(Object.prototype.hasOwnProperty.call(m,n))return{value:m[n],enumerable:true,configurable:true,writable:true}}}):api};
+try{Object.defineProperty(window,'localStorage',{value:make('l'),configurable:true});Object.defineProperty(window,'sessionStorage',{value:make('s'),configurable:true})}catch(e){}})();`;
+
+/**
  * Makes a page work from its public address. Relative links (style.css, about.html) must resolve
- * under /handle/project/, and `#section` links must scroll instead of leaving the page, because the
- * address has no trailing slash. Added once, right after <head>.
+ * under /handle/project/, `#section` links must scroll instead of leaving the page, because the
+ * address has no trailing slash, and pages share their saved data (STORAGE_SHIM). Added once,
+ * right after <head>.
  */
 export function injectBase(html: string, handle: string, slug: string): string {
   if (html.includes('data-jack-site')) return html;
@@ -151,7 +166,8 @@ export function injectBase(html: string, handle: string, slug: string): string {
     `<base href="/${handle}/${slug}/" data-jack-site>` +
     `<script data-jack-site>document.addEventListener('click',function(e){var a=e.target&&e.target.closest&&e.target.closest('a[href^="#"]');` +
     `if(!a)return;var id=a.getAttribute('href').slice(1);e.preventDefault();` +
-    `var t=id?document.getElementById(id)||document.getElementsByName(id)[0]:document.body;if(t&&t.scrollIntoView)t.scrollIntoView({behavior:'smooth'})},true)</script>`;
+    `var t=id?document.getElementById(id)||document.getElementsByName(id)[0]:document.body;if(t&&t.scrollIntoView)t.scrollIntoView({behavior:'smooth'})},true)</script>` +
+    `<script data-jack-site>${STORAGE_SHIM}</script>`;
   const head = /<head[^>]*>/i.exec(html);
   if (head) return html.slice(0, head.index + head[0].length) + tag + html.slice(head.index + head[0].length);
   return tag + html;

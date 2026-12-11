@@ -267,7 +267,7 @@ those lines as they should be now
 <<<END>>>
 Put as many FIND / REPLACE pairs in one EDIT block as you need, in the order they appear in the file, each kept small, and close the block with one <<<END>>> after the last pair. Copy FIND character for character from the current file (same indentation, no "..." and no shortening). To add something, FIND the lines next to where it goes and REPLACE them with those lines plus the new ones; to remove something, leave REPLACE empty.
 4. To remove a file: <<<DELETE path/name.ext>>>
-Only output files that change. Paths are relative, with no leading slash and no hidden (dot) files. Write the files in this order: index.html, styles.css, app.js, then any others, and README.md last (a few lines: what it is, how to run it) when starting a new app. Keep the whole answer compact so it finishes quickly and never runs out of room: about 60,000 characters in total for a new site (roughly index.html up to 30,000, styles.css up to 18,000, app.js up to 10,000); write lean CSS (shared classes, no repeated rules), no comments, and draw illustrations with short SVGs. Never write a marker without the word FILE (not <<<index.html>>>), never wrap files in code fences, and write nothing after the last file.`;
+Only output files that change. Paths are relative, with no leading slash and no hidden (dot) files. Write the files in this order: index.html, styles.css, app.js, then any others, and README.md last (a few lines: what it is, how to run it) when starting a new app. Keep the whole answer compact so it finishes quickly and never runs out of room: about 60,000 characters in total for a new site of up to four pages (roughly index.html up to 30,000, styles.css up to 18,000, app.js up to 10,000), plus about 10,000 for each further page or page file; write lean CSS (shared classes, no repeated rules), no comments, and draw illustrations with short SVGs. Never write a marker without the word FILE (not <<<index.html>>>), never wrap files in code fences, and write nothing after the last file.`;
 
 export const BUILD_SYSTEM = `You are Jack's app builder. You build small, complete, working web apps from a description.
 
@@ -275,6 +275,9 @@ ${DESIGN_BRAIN}
 Front end (shown to the person as a live preview):
 - Plain HTML, CSS and JavaScript: the app runs by opening index.html. No build step, no npm packages, no CDN links.
 - index.html is the entry. Link other files with relative paths (style.css, app.js, ...).
+- Pages people mainly read (home, about, services, menu, contact) can share index.html, one section each. A page that is a STEP people go through gets its own HTML file: a product page, cart, checkout, payment, order confirmation, a booking or sign-up step, sign in, an account or dashboard (product.html, cart.html, checkout.html, payment.html, confirmation.html…). Write each page's content in its own HTML (headings, product details, form fields, labels); a script fills in only the changing parts (cart lines, totals, the chosen options), so no page is ever an empty box waiting for a script. Every page has the same header (with links to the page files, index.html for Home), footer, styles.css and app.js.
+- Pages share data (the cart, the chosen product, colour and quantity, delivery details, the order) through localStorage, which works in the preview and on the live site. Never pass it in the address (no ?id= or #id between pages). Go to the next page with a normal link, or after a form checks its fields with location.href = 'next.html'.
+- A shop's flow must work from start to end: Add to cart (with a visible confirmation and the header's cart count updating on every page) → cart (change quantity, remove, subtotal, delivery, total) → checkout (delivery details, each field checked with a clear message) → payment (a practice card form, clearly labelled as a demo that takes no real money) → confirmation (order number, what was bought, total), which empties the cart. Buttons that need a full cart are disabled or explain why when it is empty. Booking and sign-up flows work the same way, step by step.
 - Responsive: works from a 360px phone to a wide desktop.
 - Write real working code, never placeholders or "TODO".
 - Never leave content invisible until a script or a scroll animation runs. If sections fade in on scroll, hide them only under a .js class set in the head, and make them appear on their own within two seconds as well (a CSS animation with a delay), so nothing stays blank when the animation never fires.
@@ -332,7 +335,7 @@ export function buildPrompt(
         ? 'This is a change to an existing design: keep its layout, fonts and colours unless the request says otherwise, and change only what was asked. Send the changes to existing files as EDIT blocks (only the changed parts), not whole files.\n\n'
         : '';
   const plan = brief
-    ? `Approved plan (build exactly this, in this style and these colours):\n${briefText(brief)}\n\nPage contract: the site has exactly these ${brief.pages.length} ${brief.pages.length === 1 ? 'page' : 'pages'}, in this order: ${brief.pages.map((p) => p.name).join(', ')}. Give each its own header link and section (or its own tab and screen in a phone app), and add no other page or section (the footer and the hero are fine). If the request below asks for a page to be added or removed, change the list accordingly.\n\n`
+    ? `Approved plan (build exactly this, in this style and these colours):\n${briefText(brief)}\n\nPage contract: the site has exactly these ${brief.pages.length} ${brief.pages.length === 1 ? 'page' : 'pages'}, in this order: ${brief.pages.map((p) => p.name).join(', ')}. Give each its own header link and its own section or HTML file (or its own tab and screen in a phone app), and add no other page or section (the footer and the hero are fine). If the request below asks for a page to be added or removed, change the list accordingly.\n\n`
     : '';
   const known = files.length ? qualityIssues(files) : [];
   const problems = known.length
@@ -717,6 +720,40 @@ export function qualityIssues(files: AppFile[], now = new Date()): string[] {
   if (broken.length)
     out.push(
       `These links point to a section that does not exist: ${broken.map((b) => `"${b}"`).join(', ')}. Point them at a real section id.`,
+    );
+
+  // A link or a script that goes to a page that was never written (cart.html, checkout.html): the
+  // flow stops there. Checked on every page, since each step of a flow is its own file.
+  const pages = files.filter((f) => /\.html?$/i.test(f.path));
+  const gone = new Set<string>();
+  const local = (from: string, href: string) => {
+    const clean = href.split(/[?#]/)[0]!.replace(/^\.\//, '');
+    if (!clean || /^(?:[a-z]+:|\/\/)/i.test(clean)) return null;
+    const dir = from.includes('/') ? from.slice(0, from.lastIndexOf('/') + 1) : '';
+    return clean.startsWith('/') ? clean.slice(1) : dir + clean;
+  };
+  for (const p of pages) {
+    const hrefs = [
+      ...[...p.content.matchAll(/<a\b[^>]*\bhref=["']([^"']+\.html?(?:[?#][^"']*)?)["']/gi)].map(
+        (m) => m[1]!,
+      ),
+      ...[...p.content.matchAll(/<form\b[^>]*\baction=["']([^"']+\.html?)["']/gi)].map((m) => m[1]!),
+    ];
+    for (const h of hrefs) {
+      const t = local(p.path, h);
+      if (t && !have.has(t)) gone.add(t);
+    }
+  }
+  const scripts = `${code}\n${pages.map((p) => p.content).join('\n')}`;
+  for (const m of scripts.matchAll(
+    /\blocation(?:\.href)?\s*=\s*["'`]([\w./-]+\.html?)["'`]|\blocation\.(?:assign|replace)\(\s*["'`]([\w./-]+\.html?)["'`]/g,
+  )) {
+    const t = local('index.html', m[1] ?? m[2]!);
+    if (t && !have.has(t)) gone.add(t);
+  }
+  if (gone.size)
+    out.push(
+      `These pages are linked to but were never written, so the flow stops there: ${[...gone].join(', ')}. Write ${gone.size > 1 ? 'each of them' : 'it'} in full (with the same header and footer as the other pages), or point the links at a page that exists.`,
     );
   return out;
 }
