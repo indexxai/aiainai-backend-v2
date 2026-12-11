@@ -107,6 +107,34 @@ describe('edits (only the changed parts)', () => {
     expect(next).toContain('<h1>Crumb &amp; Co</h1>');
   });
 
+  it('keeps FIND / REPLACE pairs that each end with their own END as edits of the same file', () => {
+    // Seen on jackai.si: the second pair was shown in the chat as text and never applied.
+    const answer =
+      'One button in the header.\n<<<EDIT styles.css>>>\n<<<FIND>>>\n.a{display:flex}\n<<<REPLACE>>>\n.a{display:none}\n<<<END>>>\n<<<FIND>>>\n.b{margin:0}\n<<<REPLACE>>>\n.b{margin:4px}\n<<<END>>>\n\n<<<FIND>>>\n.c{color:red}\n<<<REPLACE>>>\n.c{color:blue}\n<<<END>>>\n<<<EDIT app.js>>>\n<<<FIND>>>\nlet x = 1;\n<<<REPLACE>>>\nlet x = 2;\n<<<END>>>\nDone.\n';
+    for (const step of [1, 3, 7, answer.length]) {
+      const p = new BuildParser();
+      const events = [];
+      for (let i = 0; i < answer.length; i += step) events.push(...p.push(answer.slice(i, i + step)));
+      events.push(...p.finish());
+      const notes = events
+        .filter((e) => e.type === 'note')
+        .map((e) => (e as { text: string }).text)
+        .join('');
+      expect(notes.replace(/\s+/g, ' ').trim()).toBe('One button in the header. Done.');
+      const edits = events.filter((e) => e.type === 'edit') as { path: string; edits: { find: string }[] }[];
+      expect(edits.map((e) => [e.path, e.edits.map((x) => x.find)])).toEqual([
+        ['styles.css', ['.a{display:flex}']],
+        ['styles.css', ['.b{margin:0}']],
+        ['styles.css', ['.c{color:red}']],
+        ['app.js', ['let x = 1;']],
+      ]);
+      let css = '.a{display:flex}\n.b{margin:0}\n.c{color:red}\n';
+      for (const e of edits.filter((x) => x.path === 'styles.css'))
+        css = applyEdits(css, e.edits as { find: string; replace: string }[])!;
+      expect(css).toBe('.a{display:none}\n.b{margin:4px}\n.c{color:blue}\n');
+    }
+  });
+
   it('places a FIND that differs only in indentation, and refuses one that is missing or ambiguous', () => {
     expect(applyEdits(page, [{ find: '<p>Open 8 to 6</p>', replace: '<p>Shut</p>' }])).toContain(
       '  <p>Shut</p>',
