@@ -75,6 +75,11 @@ export class BuildParser {
   private current: { path: string; content: string } | null = null;
   /** An EDIT block whose end hasn't arrived yet. */
   private editing: string | null = null;
+  /**
+   * The file of the last EDIT block. Models often close each FIND / REPLACE pair with its own
+   * <<<END>>>, so more pairs follow with no new <<<EDIT>>> line: they belong to this file.
+   */
+  private lastEdit: string | null = null;
 
   /** Feed streamed text; returns the events that are now certain. */
   push(chunk: string): BuildEvent[] {
@@ -87,6 +92,7 @@ export class BuildParser {
     const out = this.drain(true);
     this.current = null;
     this.editing = null;
+    this.lastEdit = null;
     return out;
   }
 
@@ -132,6 +138,17 @@ export class BuildParser {
         this.editing = null;
         continue;
       }
+      // More FIND / REPLACE pairs right after an EDIT block: the same file's edits.
+      if (this.lastEdit) {
+        const more = /^\s*<<<FIND>>>[ \t]*\r?\n/.exec(this.buf);
+        if (more) {
+          this.buf = this.buf.slice(this.buf.indexOf('<<<FIND>>>'));
+          this.editing = this.lastEdit;
+          continue;
+        }
+        // Not sure yet (only spaces, or the start of a marker): wait for more text.
+        if (!final && /^\s*(?:<{1,3}(?:F(?:I(?:N(?:D(?:>{1,3})?)?)?)?)?)?$/.test(this.buf)) return out;
+      }
       const open = OPEN.exec(this.buf);
       const del = DELETE.exec(this.buf);
       const edit = EDIT.exec(this.buf);
@@ -145,8 +162,12 @@ export class BuildParser {
         const hold = lt >= 0 ? lt : partial;
         const safe = final || hold < 0 ? this.buf.length : hold;
         const text = this.buf.slice(0, safe);
-        if (text.trim()) out.push({ type: 'note', text });
-        this.buf = this.buf.slice(safe);
+        if (text.trim()) {
+          out.push({ type: 'note', text });
+          this.buf = this.buf.slice(safe);
+        }
+        // Only spaces so far: keep them for the words that follow (streamed text can arrive a
+        // space at a time, and dropping it ran words together).
         if (final) this.buf = '';
         return out;
       }
@@ -160,9 +181,11 @@ export class BuildParser {
       }
       if (hit === edit && path) {
         this.editing = path;
+        this.lastEdit = path;
         out.push({ type: 'edit-start', path });
         continue;
       }
+      this.lastEdit = null;
       if (!path) {
         // Unsafe path: skip this file's body.
         const end = this.buf.indexOf(CLOSE);
@@ -242,7 +265,7 @@ a few whole lines copied EXACTLY from the current file, enough to appear only on
 <<<REPLACE>>>
 those lines as they should be now
 <<<END>>>
-Put as many FIND / REPLACE pairs in one EDIT block as you need, in the order they appear in the file, each kept small. Copy FIND character for character from the current file (same indentation, no "..." and no shortening). To add something, FIND the lines next to where it goes and REPLACE them with those lines plus the new ones; to remove something, leave REPLACE empty.
+Put as many FIND / REPLACE pairs in one EDIT block as you need, in the order they appear in the file, each kept small, and close the block with one <<<END>>> after the last pair. Copy FIND character for character from the current file (same indentation, no "..." and no shortening). To add something, FIND the lines next to where it goes and REPLACE them with those lines plus the new ones; to remove something, leave REPLACE empty.
 4. To remove a file: <<<DELETE path/name.ext>>>
 Only output files that change. Paths are relative, with no leading slash and no hidden (dot) files. Write the files in this order: index.html, styles.css, app.js, then any others, and README.md last (a few lines: what it is, how to run it) when starting a new app. Keep the whole answer compact so it finishes quickly and never runs out of room: about 60,000 characters in total for a new site (roughly index.html up to 30,000, styles.css up to 18,000, app.js up to 10,000); write lean CSS (shared classes, no repeated rules), no comments, and draw illustrations with short SVGs. Never write a marker without the word FILE (not <<<index.html>>>), never wrap files in code fences, and write nothing after the last file.`;
 
