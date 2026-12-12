@@ -49,6 +49,22 @@ export interface LiveStep {
   action?: JackActionDto | null;
   /** What a finished step found (Jack's browser), in Markdown, shown under its card. */
   result?: string;
+  /** Pictures (image steps): shown right in the chat, with a place kept for each one still coming. */
+  images?: LiveImage[];
+  /** Image steps: the batch, for changing one of its pictures from the chat. */
+  imageId?: string;
+  /** Image steps: the shape, for the space kept while pictures are coming (e.g. "1:1"). */
+  ratio?: string;
+}
+
+/** One picture of an image step. `url` is set once it is ready. */
+export interface LiveImage {
+  index: number;
+  status: 'waiting' | 'done' | 'failed' | 'cancelled';
+  url: string | null;
+  thumbUrl: string | null;
+  width: number | null;
+  height: number | null;
 }
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -133,7 +149,12 @@ export class JackService {
     actor: JackActor,
     step: JackPlan['jackSteps'][number],
     model: string,
-    ctx: { chatId?: Types.ObjectId; projectId?: string } = {},
+    ctx: {
+      chatId?: Types.ObjectId;
+      projectId?: string;
+      /** A picture to change (from the chat) instead of making new ones. */
+      changeImage?: { id: string; index: number };
+    } = {},
   ): Promise<{ step: JackStep; read?: string }> {
     const base = { tool: step.tool, title: step.title.trim().slice(0, 120) };
     try {
@@ -186,7 +207,8 @@ export class JackService {
       }
       if (step.tool === 'doc')
         return { step: { ...base, ...(await this.startDoc(actor, step, model, ctx.projectId)) } };
-      if (step.tool === 'image') return { step: { ...base, ...(await this.startImages(actor, step)) } };
+      if (step.tool === 'image')
+        return { step: { ...base, ...(await this.startImages(actor, step, ctx.changeImage)) } };
       if (step.tool === 'calendar') {
         const events = await this.connections!.events(actor.workspaceId);
         return {
@@ -374,7 +396,18 @@ export class JackService {
     return { status: 'started' as const, detail: 'Writing in AI Docs', ref: { id: doc.id } };
   }
 
-  private async startImages(actor: JackActor, step: JackPlan['jackSteps'][number]) {
+  private async startImages(
+    actor: JackActor,
+    step: JackPlan['jackSteps'][number],
+    change?: { id: string; index: number },
+  ) {
+    if (change) {
+      const gen = await this.images.change(actor, change.id, change.index, {
+        prompt: step.brief,
+        madeBy: 'jack',
+      });
+      return { status: 'started' as const, detail: 'Changing the picture', ref: { id: gen.id } };
+    }
     const count = imageCount(step.count);
     const gen = await this.images.create(actor, {
       prompt: step.brief,
@@ -383,6 +416,32 @@ export class JackService {
       madeBy: 'jack',
     });
     return { status: 'started' as const, detail: `Making ${plural(count, 'image')}`, ref: { id: gen.id } };
+  }
+
+  /** Whether this picture is ready to be changed (made, not deleted). */
+  async pictureReady(workspaceId: Types.ObjectId, pic: { id: string; index: number }): Promise<boolean> {
+    if (!Types.ObjectId.isValid(pic.id)) return false;
+    const g = await this.imageRecords
+      .findOne(scoped<ImageGeneration>(workspaceId, { _id: new Types.ObjectId(pic.id) }), {
+        images: 1,
+        deletedAt: 1,
+      })
+      .lean<Pick<ImageGeneration, 'images' | 'deletedAt'>>();
+    return !!g && !g.deletedAt && g.images?.[pic.index]?.status === 'done';
+  }
+
+  /** The first finished picture of a batch (still there), or null. */
+  async firstPicture(workspaceId: Types.ObjectId, id: string): Promise<number | null> {
+    if (!Types.ObjectId.isValid(id)) return null;
+    const g = await this.imageRecords
+      .findOne(scoped<ImageGeneration>(workspaceId, { _id: new Types.ObjectId(id) }), {
+        images: 1,
+        deletedAt: 1,
+      })
+      .lean<Pick<ImageGeneration, 'images' | 'deletedAt'>>();
+    if (!g || g.deletedAt) return null;
+    const i = (g.images ?? []).findIndex((x) => x.status === 'done');
+    return i < 0 ? null : i;
   }
 
   /** The steps with their live state (a document still writing, images ready, an action waiting for you). */
@@ -486,33 +545,68 @@ export class JackService {
     }
 
     if (s.tool === 'image') {
-      const href = `/image/${s.ref.id}`;
+      const id = s.ref.id;
+      const href = `/image/${id}`;
       const g = await this.imageRecords
-        .findOne(scoped<ImageGeneration>(workspaceId, { _id: new Types.ObjectId(s.ref.id) }), {
+        .findOne(scoped<ImageGeneration>(workspaceId, { _id: new Types.ObjectId(id) }), {
           status: 1,
           count: 1,
           images: 1,
+          ratio: 1,
+          deletedAt: 1,
         })
-        .lean<Pick<ImageGeneration, 'status' | 'count' | 'images'>>();
-      if (!g) return { ...base, status: 'failed', detail: 'The images were deleted', href: null };
-      const ready = (g.images ?? []).filter((i) => i.status === 'done').length;
+        .lean<Pick<ImageGeneration, 'status' | 'count' | 'images' | 'ratio' | 'deletedAt'>>();
+      if (!g || g.deletedAt)
+        return { ...base, status: 'failed', detail: 'These pictures were deleted', href: null };
+      const images: LiveImage[] = (g.images ?? []).map((img, index) => ({
+        index,
+        status: img.status === 'done' ? 'done' : img.status === 'waiting' ? 'waiting' : img.status,
+        url: img.status === 'done' ? `/api/images/${id}/files/${index}` : null,
+        thumbUrl: img.status === 'done' ? `/api/images/${id}/files/${index}?variant=thumb` : null,
+        width: img.width ?? null,
+        height: img.height ?? null,
+      }));
+      const pics = { images, imageId: id, ratio: g.ratio };
+      const ready = images.filter((i) => i.status === 'done').length;
+      const changing = /^Changing/.test(s.detail);
       if (g.status === 'generating')
-        return { ...base, status: 'running', detail: `Making ${plural(g.count, 'image')} in AI Image`, href };
+        return {
+          ...base,
+          ...pics,
+          status: 'running',
+          detail: changing ? 'Changing the picture…' : `Making ${plural(g.count, 'picture')}…`,
+          href,
+        };
       if (g.status === 'done' || (g.status === 'partial' && ready))
         return {
           ...base,
+          ...pics,
           status: 'done',
-          detail: `${plural(ready || g.count, 'image')} ready in AI Image`,
+          detail:
+            g.status === 'partial'
+              ? `${plural(ready, 'picture')} ready · ${plural(g.count - ready, 'picture')} didn’t come out (not charged)`
+              : changing
+                ? 'Changed · the earlier picture is kept'
+                : `${plural(ready, 'picture')} ready`,
           href,
         };
       if (g.status === 'blocked')
         return {
           ...base,
+          ...pics,
+          images: [],
           status: 'failed',
-          detail: 'The image model refused this prompt. Nothing was charged.',
-          href,
+          detail: 'The image model refused this request. Nothing was charged. Try describing it differently.',
+          href: null,
         };
-      return { ...base, status: 'failed', detail: 'The images didn’t come out. Nothing was charged.', href };
+      return {
+        ...base,
+        ...pics,
+        images: [],
+        status: 'failed',
+        detail: 'The pictures didn’t come out. Nothing was charged. Ask again to try once more.',
+        href: null,
+      };
     }
 
     // Steps from tools that no longer exist (e.g. AI Crews in older chats): show what was saved.

@@ -33,6 +33,32 @@ export class MessageErrorDto {
   @ApiProperty() message!: string;
 }
 
+export class PlanImageDto {
+  @ApiProperty() index!: number;
+  @ApiProperty({ enum: ['waiting', 'done', 'failed', 'cancelled'] })
+  status!: 'waiting' | 'done' | 'failed' | 'cancelled';
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: 'Full picture (PNG); add ?download=1 to save it',
+  })
+  url!: string | null;
+  @ApiProperty({ type: String, nullable: true }) thumbUrl!: string | null;
+  @ApiProperty({ type: Number, nullable: true }) width!: number | null;
+  @ApiProperty({ type: Number, nullable: true }) height!: number | null;
+}
+
+export class ChangeOfDto {
+  @ApiProperty() imageId!: string;
+  @ApiProperty() index!: number;
+  @ApiProperty() thumbUrl!: string;
+}
+
+export class ChangePictureDto {
+  @ApiProperty({ description: 'The image batch (PlanStep.imageId)' }) id!: string;
+  @ApiProperty({ minimum: 0, maximum: 7 }) index!: number;
+}
+
 export class PlanStepDto {
   @ApiProperty({ enum: JACK_TOOLS })
   tool!: JackTool;
@@ -53,6 +79,15 @@ export class PlanStepDto {
   action?: JackActionDto | null;
   @ApiPropertyOptional({ description: 'What a finished step found (Jack’s browser), in Markdown' })
   result?: string;
+  @ApiPropertyOptional({
+    type: () => [PlanImageDto],
+    description: 'Image steps: the pictures, shown in the chat (a place for each one still coming)',
+  })
+  images?: PlanImageDto[];
+  @ApiPropertyOptional({ description: 'Image steps: the image batch (for Change and AI Image)' })
+  imageId?: string;
+  @ApiPropertyOptional({ example: '1:1', description: 'Image steps: the pictures’ shape' })
+  ratio?: string;
 }
 
 export class LearnedDto {
@@ -75,6 +110,12 @@ export class MessageDto {
   @ApiProperty() createdAt!: string;
   @ApiProperty({ type: [AttachmentDto], description: 'Files attached to a person’s message' })
   attachments!: AttachmentDto[];
+  @ApiProperty({
+    type: () => ChangeOfDto,
+    nullable: true,
+    description: 'A person’s message asking to change one of Jack’s pictures (the picture it means)',
+  })
+  changeOf!: ChangeOfDto | null;
   @ApiProperty({ type: [PlanStepDto], description: 'What Jack started with his tools for this answer' })
   plan!: PlanStepDto[];
   @ApiProperty({
@@ -110,6 +151,12 @@ export class SendMessageDto {
   @ApiPropertyOptional({ type: [String], description: 'Uploaded file ids to attach (up to 5)' })
   fileIds?: string[];
   @ApiPropertyOptional({ description: 'A model key or "auto"; defaults to the chat’s model' }) model?: string;
+  @ApiPropertyOptional({
+    type: () => ChangePictureDto,
+    description:
+      'Change this picture of Jack’s (its Change button) as the text says, instead of new pictures',
+  })
+  changeImage?: ChangePictureDto;
 }
 
 export class RunOptionsDto {
