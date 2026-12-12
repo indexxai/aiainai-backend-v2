@@ -61,7 +61,10 @@ export const PLANNER_SYSTEM = (opts: { today: string; space: string; name?: stri
     '- image: make pictures (photos, posters, logos, illustrations, social graphics). They appear right in the chat.',
     '  When the person asks to change, fix or redo a picture made earlier in this chat ("make it brighter",',
     '  "remove the text", "same but in blue"), use image with fromImage true and a brief that says only',
-    '  what to change. Otherwise fromImage is false.',
+    '  what to change. Otherwise fromImage is false. Pictures the person attached to their message go',
+    '  with the image step by themselves: when they ask for a picture made from, like or with their',
+    '  pictures ("put this product on a beach", "a poster in this style", "combine these"), use image',
+    '  and say in the brief how to use each picture (picture 1, picture 2… in the order attached).',
     opts.calendar
       ? '- calendar: read the person’s Google Calendar for the next 7 days, when the answer needs their schedule.'
       : '- calendar: not connected. Never use it.',
@@ -146,7 +149,7 @@ export function stepsContext(steps: JackStep[], reads: string[] = []): string {
       if (s.tool === 'image')
         return /^Changing/.test(s.detail)
           ? `- Started changing the picture as asked: "${s.title}". The new version appears in this chat, just above your answer, in about half a minute; the earlier picture is kept.`
-          : `- Started making pictures: "${s.title}". They appear in this chat, just above your answer, in about half a minute. Under each one the person can copy it, download it or ask you to change it.`;
+          : `- Started making pictures${/ · using /.test(s.detail) ? ` with the person’s attached pictures (${s.detail.split(' · using ')[1]})` : / · from a description/.test(s.detail) ? ' from a description of the person’s attached pictures (this plan’s image models can’t take pictures)' : ''}: "${s.title}". They appear in this chat, just above your answer, in about half a minute. Under each one the person can copy it, download it or ask you to change it.`;
       return `- ${s.title}: ${s.detail}.`;
     }
     const what: Record<JackStep['tool'], string> = {

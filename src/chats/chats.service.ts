@@ -6,7 +6,7 @@ import { AppError } from '../common/api-error.js';
 import { liveRuns, runKey } from '../common/live-runs.js';
 import { Chat, Message, type JackStep } from '../database/schemas/chat.schema.js';
 import type { Plan, SpaceKind } from '../database/schemas/workspace.schema.js';
-import { JackService, type LiveStep } from '../jack/jack.service.js';
+import { JackService, type ChatPicture, type LiveStep } from '../jack/jack.service.js';
 import { JACK_SYSTEM_PROMPT, stepsContext, toolResultsNote } from '../jack/jack.logic.js';
 import { assistantOf, type AssistantName } from '../assistant/assistant-name.js';
 import { MemoryService } from '../memory/memory.service.js';
@@ -519,6 +519,7 @@ export class ChatsService {
     requestId?: string,
   ): Promise<{ steps: JackStep[]; reads: string[] }> {
     const { actor, answer } = run;
+    const pictures = () => this.attachedPictures(run);
     // The Change button under a picture: change that picture, nothing else.
     if (run.changeImage) {
       const r = await this.jack!.start(
@@ -534,7 +535,7 @@ export class ChatsService {
           fromImage: true,
         },
         run.model,
-        { chatId: run.chat._id, changeImage: run.changeImage },
+        { chatId: run.chat._id, changeImage: run.changeImage, pictures },
       );
       return { steps: [r.step], reads: [] };
     }
@@ -563,11 +564,36 @@ export class ChatsService {
         chatId: run.chat._id,
         projectId: run.chat.projectId?.toHexString(),
         changeImage,
+        pictures,
       });
       steps.push(r.step);
       if (r.read) reads.push(r.read);
     }
     return { steps, reads };
+  }
+
+  /**
+   * Pictures attached to the person's message, in order, for Jack's image step to use (loaded
+   * only when there is one). Files deleted since, or no longer readable, are left out.
+   */
+  private async attachedPictures(run: Run): Promise<ChatPicture[]> {
+    const pics = (run.userMessage?.attachments ?? []).filter((a) => a.kind === 'image');
+    if (!pics.length || !this.files) return [];
+    const texts = await this.files.texts(
+      run.actor.workspaceId,
+      pics.map((p) => p.fileId),
+    );
+    const loaded = await Promise.all(
+      pics.map(async (p): Promise<ChatPicture | null> => {
+        try {
+          const f = await this.files!.download(run.actor, p.fileId.toHexString());
+          return { bytes: f.bytes, name: f.name, text: texts.get(p.fileId.toHexString())?.text };
+        } catch {
+          return null;
+        }
+      }),
+    );
+    return loaded.filter((p): p is ChatPicture => p !== null);
   }
 
   /** The newest picture Jack made in this chat that is still there, for "make it brighter". */

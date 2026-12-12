@@ -1,7 +1,9 @@
 import type { INestApplication } from '@nestjs/common';
 import { getModelToken } from '@nestjs/mongoose';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import sharp from 'sharp';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { GatewayService } from '../gateway/gateway.service.js';
 import { createMemoryApp } from '../testing/memory-app.js';
 import { cleanPlan } from './jack.logic.js';
 
@@ -270,6 +272,157 @@ describe('Jack uses his tools in a conversation', () => {
     });
     // Nothing was saved for the refused messages.
     expect(d.body.messages).toHaveLength(2);
+  });
+
+  /** Attach pictures (told apart by their width: 300, 301, …) and files to a chat message. */
+  const upload = async (name: string, bytes: Buffer, type: string) =>
+    (
+      await api()
+        .post(`/api/files?name=${encodeURIComponent(name)}`)
+        .set('cookie', cookie)
+        .set(origin)
+        .set('content-type', type)
+        .send(bytes)
+        .expect(200)
+    ).body.id as string;
+  const photo = (i: number, format: 'png' | 'jpeg' | 'gif' = 'png') =>
+    sharp({
+      create: {
+        width: 300 + i,
+        height: 200,
+        channels: 3,
+        background: ['#c33', '#3c3', '#33c', '#cc3', '#3cc'][i]!,
+      },
+    })
+      .toFormat(format)
+      .toBuffer();
+  const sentToModel = () => vi.spyOn(app.get(GatewayService), 'imageBatch');
+  const widths = (imgs: { bytes: Buffer }[] = []) =>
+    Promise.all(imgs.map(async (im) => (await sharp(im.bytes).metadata()).width));
+
+  it('uses 1, 2, 3 or 4 pictures attached in the chat to make the new one, in order', async () => {
+    await setPlan('plus');
+    const sent = sentToModel();
+    for (let n = 1; n <= 4; n++) {
+      sent.mockClear();
+      const ids = [];
+      for (let i = 0; i < n; i++) ids.push(await upload(`photo-${i + 1}.png`, await photo(i), 'image/png'));
+      const chat = await api().post('/api/chats').set('cookie', cookie).set(origin).send({}).expect(200);
+      const events = await sse(`/chats/${chat.body.id}/messages`, {
+        text: 'Make a poster picture with these on a beach at sunset',
+        fileIds: ids,
+      });
+      const plan = events.find((e) => e.event === 'plan')!.data.steps;
+      expect(plan[0].detail).toBe(`Making 1 picture… · using your ${n === 1 ? 'picture' : `${n} pictures`}`);
+      const { step } = await pictures(chat.body.id);
+      expect(step).toMatchObject({
+        status: 'done',
+        detail: `1 picture ready · using your ${n === 1 ? 'picture' : `${n} pictures`}`,
+      });
+      // Every picture reaches the image model, in the order attached, with the words.
+      const req = sent.mock.calls[0]![0];
+      expect(await widths(req.images)).toEqual([300, 301, 302, 303].slice(0, n));
+      expect(req.prompt).toContain(
+        n === 1
+          ? 'A picture from the person is attached.'
+          : `${n} pictures from the person are attached, in this order`,
+      );
+      expect(req.prompt).toContain('Make a poster picture with these on a beach at sunset');
+      // AI Image lists them as the references used.
+      const g = await api().get(`/api/images/${step.imageId}`).set('cookie', cookie).expect(200);
+      expect(g.body.references.map((r: { name: string }) => r.name)).toEqual(
+        Array.from({ length: n }, (_, i) => `photo-${i + 1}.png`),
+      );
+    }
+    sent.mockRestore();
+    await setPlan('free');
+  });
+
+  it('uses the first 4 of 5 pictures, reads JPG and GIF, and ignores attached documents', async () => {
+    await setPlan('plus');
+    const sent = sentToModel();
+    const ids = [
+      await upload('notes.txt', Buffer.from('Brand colours: teal and white'), 'text/plain'),
+      await upload('a.jpg', await photo(0, 'jpeg'), 'image/jpeg'),
+      await upload('b.gif', await photo(1, 'gif'), 'image/gif'),
+      await upload('c.png', await photo(2), 'image/png'),
+      await upload('d.png', await photo(3), 'image/png'),
+    ];
+    const chat = await api().post('/api/chats').set('cookie', cookie).set(origin).send({}).expect(200);
+    await sse(`/chats/${chat.body.id}/messages`, { text: 'Make a picture combining these', fileIds: ids });
+    let { step } = await pictures(chat.body.id);
+    expect(step.detail).toBe('1 picture ready · using your 4 pictures');
+    expect(await widths(sent.mock.calls[0]![0].images)).toEqual([300, 301, 302, 303]);
+
+    // Five pictures: the first four are used, and it says so.
+    sent.mockClear();
+    const five = [];
+    for (let i = 0; i < 5; i++) five.push(await upload(`p${i}.png`, await photo(i), 'image/png'));
+    const chat2 = await api().post('/api/chats').set('cookie', cookie).set(origin).send({}).expect(200);
+    await sse(`/chats/${chat2.body.id}/messages`, {
+      text: 'Make a picture from all of these',
+      fileIds: five,
+    });
+    ({ step } = await pictures(chat2.body.id));
+    expect(step.detail).toBe('1 picture ready · using the first 4 of your 5 pictures');
+    expect(await widths(sent.mock.calls[0]![0].images)).toEqual([300, 301, 302, 303]);
+    sent.mockRestore();
+    await setPlan('free');
+  });
+
+  it('Change with pictures attached sends the picture and the added ones', async () => {
+    await setPlan('plus');
+    const chat = await api().post('/api/chats').set('cookie', cookie).set(origin).send({}).expect(200);
+    await sse(`/chats/${chat.body.id}/messages`, { text: 'Make a picture of an empty shop window' });
+    const { step: made } = await pictures(chat.body.id);
+    const sent = sentToModel();
+    const logo = await upload('logo.png', await photo(2), 'image/png');
+    const events = await sse(`/chats/${chat.body.id}/messages`, {
+      text: 'Put my logo on the glass',
+      changeImage: { id: made.imageId, index: 0 },
+      fileIds: [logo],
+    });
+    expect(events.find((e) => e.event === 'plan')!.data.steps[0].detail).toBe(
+      'Changing the picture… · using your picture',
+    );
+    await pictures(chat.body.id);
+    const req = sent.mock.calls[0]![0];
+    expect(await widths(req.images)).toEqual([1024, 302]);
+    expect(req.prompt).toMatch(/^Change the first attached image as asked: Put my logo on the glass\./);
+    expect(req.prompt).toContain('The other image is a picture the person added');
+    sent.mockRestore();
+    await setPlan('free');
+  });
+
+  it('on a plan without a model that takes pictures, describes the attached pictures in the words', async () => {
+    const sent = sentToModel();
+    const ids = [
+      await upload('x.png', await photo(0), 'image/png'),
+      await upload('y.png', await photo(1), 'image/png'),
+    ];
+    const chat = await api().post('/api/chats').set('cookie', cookie).set(origin).send({}).expect(200);
+    await sse(`/chats/${chat.body.id}/messages`, { text: 'Make a picture like these', fileIds: ids });
+    const { step } = await pictures(chat.body.id);
+    expect(step).toMatchObject({
+      status: 'done',
+      detail: '1 picture ready · from a description of your pictures',
+    });
+    const req = sent.mock.calls[0]![0];
+    expect(req.images ?? []).toHaveLength(0);
+    expect(req.prompt).toContain("The person's pictures, described:");
+    expect(req.prompt).toMatch(/Picture 1: Sample description/);
+    expect(req.prompt).toMatch(/Picture 2: Sample description/);
+    sent.mockRestore();
+  });
+
+  it('answers about an attached picture without making one when no picture is asked for', async () => {
+    const id = await upload('receipt.png', await photo(0), 'image/png');
+    const chat = await api().post('/api/chats').set('cookie', cookie).set(origin).send({}).expect(200);
+    const events = await sse(`/chats/${chat.body.id}/messages`, {
+      text: 'What does this say?',
+      fileIds: [id],
+    });
+    expect(events.map((e) => e.event)).not.toContain('plan');
   });
 
   it('answers plainly when no tool is needed', async () => {

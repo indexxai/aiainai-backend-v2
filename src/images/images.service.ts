@@ -18,6 +18,7 @@ import { planIncludes } from '../plans/plans.config.js';
 import type { ImageCapabilitiesDto, ImageGenerationDto, ImageListDto, ReferenceDto } from './images.dto.js';
 import {
   changePrompt,
+  chatPicturesPrompt,
   CUTOUT_CREDITS,
   editPrompt,
   imagePrompt,
@@ -55,6 +56,11 @@ export interface CreateImages {
   references?: { id: string; use: ReferenceUse }[];
   /** Jack (in a conversation) or an AI Crews agent asked for these; unset: the person. */
   madeBy?: 'jack' | 'team';
+  /**
+   * The references are pictures attached in a chat: the words say how to use each one (instead of
+   * a fixed style / layout / subject per picture).
+   */
+  fromChat?: boolean;
 }
 
 type Kind = (typeof IMAGE_KINDS)[number];
@@ -149,12 +155,14 @@ export class ImagesService implements OnModuleInit, OnModuleDestroy {
       },
       {
         prompt: refs.length
-          ? referencePrompt(
-              input.prompt,
-              refs.map((r) => r.use),
-              style,
-              input.negative ?? '',
-            )
+          ? input.fromChat
+            ? chatPicturesPrompt(input.prompt, refs.length, style, input.negative ?? '')
+            : referencePrompt(
+                input.prompt,
+                refs.map((r) => r.use),
+                style,
+                input.negative ?? '',
+              )
           : imagePrompt(input.prompt, style, input.negative ?? ''),
         images: refs.length ? refs.map((r) => ({ bytes: r.bytes, mediaType: 'image/png' })) : undefined,
       },
@@ -192,9 +200,15 @@ export class ImagesService implements OnModuleInit, OnModuleDestroy {
     actor: Actor,
     id: string,
     index: number,
-    input: { prompt: string; madeBy?: 'jack' | 'team' },
+    input: {
+      prompt: string;
+      madeBy?: 'jack' | 'team';
+      /** Pictures the person attached to use in the change (up to 3 more). */
+      pictures?: { bytes: Buffer; name: string }[];
+    },
   ): Promise<ImageGenerationDto> {
     const { gen, bytes } = await this.sourceImage(actor, id, index);
+    const extra = (input.pictures ?? []).slice(0, MAX_REFERENCES - 1);
     const instruction = input.prompt.trim();
     const style = gen.style ?? 'none';
     const ratio = gen.ratio as ImageRatio;
@@ -221,8 +235,38 @@ export class ImagesService implements OnModuleInit, OnModuleDestroy {
         style,
         madeBy: input.madeBy,
       },
-      { prompt: changePrompt(instruction), images: [{ bytes, mediaType: 'image/png' }] },
+      {
+        prompt: changePrompt(instruction, extra.length),
+        images: [
+          { bytes, mediaType: 'image/png' },
+          ...(await Promise.all(
+            extra.map(async (p) => ({ bytes: await this.asPng(p.bytes), mediaType: 'image/png' })),
+          )),
+        ],
+      },
     );
+  }
+
+  /**
+   * Store a picture attached in a chat (JPG, PNG, WebP or GIF) as a reference for POST /api/images,
+   * the same as an uploaded one.
+   */
+  async referenceFromPicture(actor: Actor, bytes: Buffer, name: string): Promise<ReferenceDto> {
+    return this.uploadReference(actor, await this.asPng(bytes), name.replace(/\.\w+$/, '') + '.png');
+  }
+
+  /** Whether this plan can use an image model that takes pictures (references, changes). */
+  async takesPictures(plan: Plan): Promise<boolean> {
+    return this.canUse(AUTO, plan);
+  }
+
+  /** A picture as a PNG at most REFERENCE_PX on the long side, the right way up. */
+  private asPng(bytes: Buffer): Promise<Buffer> {
+    return sharp(bytes)
+      .rotate()
+      .resize({ width: REFERENCE_PX, height: REFERENCE_PX, fit: 'inside', withoutEnlargement: true })
+      .png()
+      .toBuffer();
   }
 
   /**
