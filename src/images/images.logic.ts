@@ -80,9 +80,34 @@ export function variationPrompt(original: string): string {
   return `Make a new variation of the attached image. Keep the subject, setting and style close to it, but vary the details, pose and framing. It shows: ${original.trim()}`;
 }
 
+/**
+ * Pictures the person attached in a chat ("make a poster with this product", "in the style of
+ * these"). The words say how to use them; without a say, keep what each shows recognisable.
+ */
+export function chatPicturesPrompt(
+  prompt: string,
+  count: number,
+  style: ImageStyle,
+  negative: string,
+): string {
+  const which =
+    count === 1
+      ? 'A picture from the person is attached.'
+      : `${count} pictures from the person are attached, in this order (picture 1 to ${count}).`;
+  return [
+    which,
+    'Use them the way the description says: keep a product, logo, place or person recognisable, take their style or layout, or combine them.',
+    'Where the description does not say, keep the main subject of each one recognisable and make one new image from them.',
+    imagePrompt(prompt, style, negative),
+  ].join(' ');
+}
+
 /** Change a whole picture from a chat request ("make it night", "remove the text"). */
-export function changePrompt(instruction: string): string {
-  return `Change the attached image as asked: ${instruction.trim()}. Keep everything that was not asked to change the same: the subject, layout, colours, light and style.`;
+export function changePrompt(instruction: string, extra = 0): string {
+  const base = `Change the ${extra ? 'first ' : ''}attached image as asked: ${instruction.trim()}. Keep everything that was not asked to change the same: the subject, layout, colours, light and style.`;
+  return extra
+    ? `${base} The other ${extra === 1 ? 'image is a picture' : `${extra} images are pictures`} the person added to use in the change, as the request says.`
+    : base;
 }
 
 export function editPrompt(instruction: string): string {
