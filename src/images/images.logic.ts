@@ -80,6 +80,11 @@ export function variationPrompt(original: string): string {
   return `Make a new variation of the attached image. Keep the subject, setting and style close to it, but vary the details, pose and framing. It shows: ${original.trim()}`;
 }
 
+/** Change a whole picture from a chat request ("make it night", "remove the text"). */
+export function changePrompt(instruction: string): string {
+  return `Change the attached image as asked: ${instruction.trim()}. Keep everything that was not asked to change the same: the subject, layout, colours, light and style.`;
+}
+
 export function editPrompt(instruction: string): string {
   return `Change only the marked area of the attached image: ${instruction.trim()}. Keep everything else exactly the same, and match the light and style.`;
 }

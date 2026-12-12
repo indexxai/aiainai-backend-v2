@@ -81,6 +81,11 @@ export class Message {
     name: string;
     kind?: UploadKind;
   }[];
+  /** A person's message asking to change one picture Jack made earlier in the chat (its Change button). */
+  @Prop({ type: { imageId: String, index: Number }, default: undefined, _id: false }) changeOf?: {
+    imageId: string;
+    index: number;
+  };
   /** Earlier versions after "regenerate". */
   @Prop({ type: [String], default: [] }) previousVersions!: string[];
   @Prop({ type: String, enum: ['up', 'down', null], default: null }) feedback?: 'up' | 'down' | null;

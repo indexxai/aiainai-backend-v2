@@ -17,6 +17,7 @@ import { StorageService } from '../storage/storage.service.js';
 import { planIncludes } from '../plans/plans.config.js';
 import type { ImageCapabilitiesDto, ImageGenerationDto, ImageListDto, ReferenceDto } from './images.dto.js';
 import {
+  changePrompt,
   CUTOUT_CREDITS,
   editPrompt,
   imagePrompt,
@@ -178,6 +179,49 @@ export class ImagesService implements OnModuleInit, OnModuleDestroy {
         style: gen.style ?? 'none',
       },
       { prompt: variationPrompt(gen.prompt), images: [{ bytes, mediaType: 'image/png' }] },
+    );
+  }
+
+  /**
+   * Change a whole picture as asked, from the chat ("make it night", "remove the text"). The
+   * picture goes to the model with the request, so the new one stays close to it. Where no image
+   * model that takes a picture can be used, a new picture is made from the first one's
+   * description and the change. The original is kept.
+   */
+  async change(
+    actor: Actor,
+    id: string,
+    index: number,
+    input: { prompt: string; madeBy?: 'jack' | 'team' },
+  ): Promise<ImageGenerationDto> {
+    const { gen, bytes } = await this.sourceImage(actor, id, index);
+    const instruction = input.prompt.trim();
+    const style = gen.style ?? 'none';
+    const ratio = gen.ratio as ImageRatio;
+    if (!(await this.canUse(AUTO, actor.plan)))
+      return this.create(actor, {
+        prompt: `${gen.prompt.trim()}\nChange: ${instruction}`.slice(0, 1000),
+        ratio,
+        count: 1,
+        style,
+        hd: !!gen.hd,
+        madeBy: input.madeBy,
+      });
+    return this.startBatch(
+      actor,
+      {
+        kind: 'edit',
+        source: { id: gen._id, index },
+        prompt: instruction,
+        negative: '',
+        requestedModel: AUTO,
+        ratio,
+        count: 1,
+        hd: !!gen.hd,
+        style,
+        madeBy: input.madeBy,
+      },
+      { prompt: changePrompt(instruction), images: [{ bytes, mediaType: 'image/png' }] },
     );
   }
 

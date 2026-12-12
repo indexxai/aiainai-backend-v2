@@ -21,6 +21,8 @@ export const jackPlanSchema = z.object({
         count: z.number().int().min(1).max(4),
         to: z.string().max(200),
         when: z.string().max(40),
+        /** image: change a picture made earlier in this chat instead of making a new one. */
+        fromImage: z.boolean(),
       }),
     )
     .max(MAX_STEPS),
@@ -56,7 +58,10 @@ export const PLANNER_SYSTEM = (opts: { today: string; space: string; name?: stri
     'Tools:',
     '- doc: write a document in AI Docs (proposal, report, plan, checklist, letter, meeting notes, article).',
     '  Only when the person asks for a document or a written deliverable to keep, not for a normal answer.',
-    '- image: make images in AI Image (pictures, posters, logos, illustrations, social graphics).',
+    '- image: make pictures (photos, posters, logos, illustrations, social graphics). They appear right in the chat.',
+    '  When the person asks to change, fix or redo a picture made earlier in this chat ("make it brighter",',
+    '  "remove the text", "same but in blue"), use image with fromImage true and a brief that says only',
+    '  what to change. Otherwise fromImage is false.',
     opts.calendar
       ? '- calendar: read the person’s Google Calendar for the next 7 days, when the answer needs their schedule.'
       : '- calendar: not connected. Never use it.',
@@ -86,7 +91,7 @@ export const PLANNER_SYSTEM = (opts: { today: string; space: string; name?: stri
     'cover, with every detail the person gave; image: a detailed image prompt; browse:',
     ' the goal with every detail — dates, budget, site); docType (for a doc, else',
     '"other"); count (for images 1 to 4, else 1); to (send_email: the address; slack and send_slack: the',
-    'channel name, or "" for slack; else ""); when (add_event, else "").',
+    'channel name, or "" for slack; else ""); when (add_event, else ""); fromImage (see image, else false).',
   ]
     .filter(Boolean)
     .join('\n');
@@ -138,7 +143,10 @@ export function stepsContext(steps: JackStep[], reads: string[] = []): string {
     if (s.status === 'started') {
       if (s.tool === 'doc')
         return `- Started writing the document "${s.title}" in AI Docs (ready to edit in a minute).`;
-      if (s.tool === 'image') return `- Started making images in AI Image: "${s.title}".`;
+      if (s.tool === 'image')
+        return /^Changing/.test(s.detail)
+          ? `- Started changing the picture as asked: "${s.title}". The new version appears in this chat, just above your answer, in about half a minute; the earlier picture is kept.`
+          : `- Started making pictures: "${s.title}". They appear in this chat, just above your answer, in about half a minute. Under each one the person can copy it, download it or ask you to change it.`;
       return `- ${s.title}: ${s.detail}.`;
     }
     const what: Record<JackStep['tool'], string> = {

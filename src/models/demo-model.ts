@@ -273,10 +273,11 @@ function sampleJackPlan(
     count: number;
     to: string;
     when: string;
+    fromImage: boolean;
   };
   const steps: S[] = [];
-  const push = (x: Omit<S, 'to' | 'when'> & Partial<Pick<S, 'to' | 'when'>>) =>
-    steps.push({ to: '', when: '', ...x });
+  const push = (x: Omit<S, 'to' | 'when' | 'fromImage'> & Partial<Pick<S, 'to' | 'when' | 'fromImage'>>) =>
+    steps.push({ to: '', when: '', fromImage: false, ...x });
   const doc = /\b(document|doc|report|checklist|proposal|letter|plan for|write[- ]?up|meeting notes)\b/i.exec(
     m,
   );
@@ -298,7 +299,21 @@ function sampleJackPlan(
     push({ tool: 'doc', title: short(`${kind} — ${topic}`), brief: m, docType: type, count: 1 });
   }
   const pic = /\b(images?|pictures?|posters?|logos?|photos?|illustrations?|graphics?|flyers?)\b/i.exec(m);
-  if (pic) {
+  // "Make it brighter", "same but in blue": change the picture made earlier in the chat.
+  const change =
+    /^(?:make it|same but|now make it|change it|change the (?:picture|image|background|colou?rs?))\b/i.test(
+      m,
+    );
+  if (change) {
+    push({
+      tool: 'image',
+      title: short(`Change — ${m}`),
+      brief: m,
+      docType: 'other',
+      count: 1,
+      fromImage: true,
+    });
+  } else if (pic) {
     const n = /\b([1-4]|two|three|four)\b/i.exec(m)?.[1]?.toLowerCase();
     const count = n ? (({ two: 2, three: 3, four: 4 } as Record<string, number>)[n] ?? Number(n)) : 1;
     const what = pic[1]!.toLowerCase().replace(/s$/, '');

@@ -5646,6 +5646,25 @@
           "kind"
         ]
       },
+      "ChangeOfDto": {
+        "type": "object",
+        "properties": {
+          "imageId": {
+            "type": "string"
+          },
+          "index": {
+            "type": "number"
+          },
+          "thumbUrl": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "imageId",
+          "index",
+          "thumbUrl"
+        ]
+      },
       "DetailDto": {
         "type": "object",
         "properties": {
@@ -5788,6 +5807,48 @@
           "decidedAt"
         ]
       },
+      "PlanImageDto": {
+        "type": "object",
+        "properties": {
+          "index": {
+            "type": "number"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "waiting",
+              "done",
+              "failed",
+              "cancelled"
+            ]
+          },
+          "url": {
+            "type": "string",
+            "nullable": true,
+            "description": "Full picture (PNG); add ?download=1 to save it"
+          },
+          "thumbUrl": {
+            "type": "string",
+            "nullable": true
+          },
+          "width": {
+            "type": "number",
+            "nullable": true
+          },
+          "height": {
+            "type": "number",
+            "nullable": true
+          }
+        },
+        "required": [
+          "index",
+          "status",
+          "url",
+          "thumbUrl",
+          "width",
+          "height"
+        ]
+      },
       "PlanStepDto": {
         "type": "object",
         "properties": {
@@ -5843,6 +5904,22 @@
           "result": {
             "type": "string",
             "description": "What a finished step found (Jack’s browser), in Markdown"
+          },
+          "images": {
+            "description": "Image steps: the pictures, shown in the chat (a place for each one still coming)",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlanImageDto"
+            }
+          },
+          "imageId": {
+            "type": "string",
+            "description": "Image steps: the image batch (for Change and AI Image)"
+          },
+          "ratio": {
+            "type": "string",
+            "example": "1:1",
+            "description": "Image steps: the pictures’ shape"
           }
         },
         "required": [
@@ -5939,6 +6016,16 @@
               "$ref": "#/components/schemas/AttachmentDto"
             }
           },
+          "changeOf": {
+            "nullable": true,
+            "description": "A person’s message asking to change one of Jack’s pictures (the picture it means)",
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ChangeOfDto"
+              }
+            ]
+          },
           "plan": {
             "description": "What Jack started with his tools for this answer",
             "type": "array",
@@ -5967,6 +6054,7 @@
           "error",
           "createdAt",
           "attachments",
+          "changeOf",
           "plan",
           "learned"
         ]
@@ -6250,6 +6338,24 @@
           "value"
         ]
       },
+      "ChangePictureDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The image batch (PlanStep.imageId)"
+          },
+          "index": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 7
+          }
+        },
+        "required": [
+          "id",
+          "index"
+        ]
+      },
       "SendMessageDto": {
         "type": "object",
         "properties": {
@@ -6268,6 +6374,14 @@
           "model": {
             "type": "string",
             "description": "A model key or \"auto\"; defaults to the chat’s model"
+          },
+          "changeImage": {
+            "description": "Change this picture of Jack’s (its Change button) as the text says, instead of new pictures",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ChangePictureDto"
+              }
+            ]
           }
         },
         "required": [
