@@ -150,11 +150,12 @@ export async function createMemoryApp(opts: MemoryAppOptions = {}): Promise<INes
   const openaiModels: Record<string, string> = {
     gpt: process.env.OPENAI_GPT_MODEL || 'gpt-4o',
     'gpt-mini': process.env.OPENAI_GPT_MINI_MODEL || 'gpt-4o-mini',
-    // Real pictures too, and the model that takes reference pictures (as on the live site).
-    // OPENAI_IMAGE_MODEL picks another one; without it, images would have no model at all here.
-    'gpt-image': process.env.OPENAI_IMAGE_MODEL || 'gpt-image-1',
   };
   const realKey = !!process.env.OPENAI_API_KEY;
+  // Real pictures too, and the model that takes reference pictures (as on the live site):
+  // OPENAI_IMAGE_MODEL, or the newest GPT Image model this key can use (OpenAI retires old ones:
+  // "The model 'gpt-image-1' does not exist").
+  if (realKey) openaiModels['gpt-image'] = await openaiImageModel(process.env.OPENAI_API_KEY!);
   // Claude Sonnet (what Websites & apps use) through Anthropic directly or through OpenRouter.
   const anthropicKey = !!process.env.ANTHROPIC_API_KEY;
   const openrouterKey = !!process.env.OPENROUTER_API_KEY;
@@ -362,4 +363,55 @@ function planFor(plan: Plan, monthDays?: number) {
     periodStart: new Date(end.getTime() - 30 * 86_400_000),
     periodEnd: end,
   };
+}
+
+/** GPT Image models, newest first: the first one the key can use is the local image model. */
+export const IMAGE_MODEL_PREFERENCE = [
+  'gpt-image-2.6-flare',
+  'gpt-image-2.5-flare',
+  'gpt-image-2.6-sunburst',
+  'gpt-image-2.5-sunburst',
+  'gpt-image-2',
+  'gpt-image-1.5',
+  'gpt-image-1',
+  'gpt-image-1-mini',
+];
+
+/** The image model to use from the model ids a key can see (OPENAI_IMAGE_MODEL wins). */
+export function pickImageModel(ids: string[], chosen = process.env.OPENAI_IMAGE_MODEL): string | null {
+  if (chosen) return chosen;
+  const have = new Set(ids);
+  const known = IMAGE_MODEL_PREFERENCE.find((m) => have.has(m));
+  if (known) return known;
+  // A newer one this list doesn't know yet: the highest-numbered GPT Image model (not a dated snapshot).
+  const other = ids
+    .filter((id) => /^gpt-image-[\d.]+(?:-[a-z]+)?$/.test(id))
+    .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+  return other[0] ?? null;
+}
+
+async function openaiImageModel(key: string): Promise<string> {
+  const fallback = 'gpt-image-2';
+  if (process.env.OPENAI_IMAGE_MODEL) return process.env.OPENAI_IMAGE_MODEL;
+  try {
+    const r = await fetch('https://api.openai.com/v1/models', {
+      headers: { authorization: `Bearer ${key}` },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const body = (await r.json()) as { data?: { id: string }[] };
+    const picked = pickImageModel((body.data ?? []).map((m) => m.id));
+    if (picked) {
+      console.log(`Images: ${picked} (set OPENAI_IMAGE_MODEL to use another)`);
+      return picked;
+    }
+    console.warn(
+      `Images: this OpenAI key lists no GPT Image model; trying ${fallback}. Set OPENAI_IMAGE_MODEL.`,
+    );
+  } catch (err) {
+    console.warn(
+      `Images: couldn’t list this OpenAI key’s models (${err instanceof Error ? err.message : String(err)}); trying ${fallback}. Set OPENAI_IMAGE_MODEL.`,
+    );
+  }
+  return fallback;
 }
