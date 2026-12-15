@@ -66,6 +66,14 @@ export const envSchema = z.object({
    */
   STRIPE_SECRET_KEY: optionalSecret,
   STRIPE_WEBHOOK_SECRET: optionalSecret,
+  /**
+   * indexx Pay (one checkout for card, Apple/Google Pay, PayPal, bank, Zelle, wire, Venmo, USDT).
+   * With a key, it takes every payment in place of Stripe. Key and webhook secret come from
+   * indexx Pay's site setup; its "paid" messages go to /api/billing/indexx-pay/webhook.
+   */
+  INDEXX_PAY_GATEWAY_KEY: optionalSecret,
+  INDEXX_PAY_GATEWAY_WEBHOOK_SECRET: optionalSecret,
+  INDEXX_PAY_GATEWAY_URL: z.string().url().default('https://test.api.v1.indexx.ai'),
   /** Upscale and Remove background in AI Image (Stability AI). Without it those two tools are hidden. */
   STABILITY_API_KEY: optionalSecret,
   STABILITY_UPSCALE_PATH: z.string().startsWith('/').optional(),
