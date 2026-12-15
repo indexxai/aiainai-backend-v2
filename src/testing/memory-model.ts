@@ -32,13 +32,17 @@ export class MemoryModel {
     return this.findOne({ _id: new Types.ObjectId(String(id)) });
   }
 
-  findOneAndUpdate(filter: Doc, update: Doc, opts: { new?: boolean; projection?: Doc } = {}) {
+  findOneAndUpdate(
+    filter: Doc,
+    update: Doc,
+    opts: { new?: boolean; returnDocument?: 'before' | 'after'; projection?: Doc } = {},
+  ) {
     return single(async () => {
       const doc = this.docs.find((d) => matches(filter, d));
       if (!doc) return undefined;
       const before = clone(doc);
       apply(doc, update);
-      return opts.new ? doc : before;
+      return opts.new || opts.returnDocument === 'after' ? doc : before;
     }, opts.projection);
   }
 
@@ -203,6 +207,7 @@ function project(doc: Doc, projection?: Doc): Doc {
 function clone(v: any): any {
   if (v instanceof Types.ObjectId || v === null || typeof v !== 'object') return v;
   if (v instanceof Date) return new Date(v.getTime());
+  if (v instanceof Uint8Array) return Buffer.from(v);
   if (Array.isArray(v)) return v.map(clone);
   return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clone(x)]));
 }

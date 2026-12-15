@@ -70,3 +70,5 @@ export const CreditEntrySchema = SchemaFactory.createForClass(CreditEntry);
 CreditEntrySchema.index({ workspaceId: 1, idempotencyKey: 1, bucket: 1 }, { unique: true });
 CreditEntrySchema.index({ workspaceId: 1, createdAt: -1 });
 CreditEntrySchema.index({ workspaceId: 1, holdId: 1 });
+// Finding holds that were never settled.
+CreditEntrySchema.index({ type: 1, createdAt: 1 });

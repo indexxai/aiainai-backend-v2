@@ -4,6 +4,8 @@ import {
   costMicros,
   isServable,
   pickAuto,
+  pickBest,
+  BUILDER_PREFERENCE,
   routeOf,
   providerIdOf,
   requiredPlan,
@@ -94,5 +96,41 @@ describe('pricing', () => {
   it('labels the cheapest plan that includes a model', () => {
     expect(requiredPlan({ plans: ['pro'] })).toBe('pro');
     expect(requiredPlan({ plans: ['free', 'pro'] })).toBe('free');
+  });
+});
+
+describe('pickBest', () => {
+  const text = live(['claude-opus', 'gpt', 'claude-sonnet', 'claude-haiku']);
+
+  it('takes the strongest model on the plan, even for a short prompt', () => {
+    expect(pickBest(text, 'pro')!.key).toBe('claude-opus');
+    expect(pickBest(text, 'free')!.key).toBe('claude-sonnet'); // Opus is not on the free plan
+  });
+
+  it('moves down the list when a model failed', () => {
+    expect(pickBest(text, 'pro', ['claude-opus'])!.key).toBe('gpt');
+    expect(pickBest(text, 'pro', ['claude-opus', 'gpt'])!.key).toBe('claude-sonnet');
+  });
+
+  it('has nothing to pick when no text model is on', () => {
+    expect(pickBest([], 'pro')).toBeNull();
+  });
+});
+
+describe('the builder (Websites & apps)', () => {
+  const text = live(['claude-opus', 'gpt', 'claude-sonnet', 'claude-haiku']);
+  const builder = (rows: typeof text, plan: 'free' | 'pro', tried?: string[]) =>
+    pickBest(rows, plan, tried, BUILDER_PREFERENCE)?.key;
+
+  it('uses Claude Sonnet on every plan', () => {
+    expect(builder(text, 'pro')).toBe('claude-sonnet');
+    expect(builder(text, 'free')).toBe('claude-sonnet');
+  });
+
+  it('moves to Claude Opus, then other models, only when Sonnet cannot answer', () => {
+    expect(builder(text, 'pro', ['claude-sonnet'])).toBe('claude-opus');
+    expect(builder(text, 'free', ['claude-sonnet'])).toBe('claude-haiku'); // Opus and GPT are not on the free plan
+    const noClaude = live(['gpt', 'gpt-mini']).filter((m) => !m.key.startsWith('claude'));
+    expect(builder(noClaude, 'pro')).toBe('gpt'); // no Anthropic or OpenRouter key: still builds
   });
 });

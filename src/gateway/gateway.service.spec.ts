@@ -10,7 +10,7 @@ import type { UsageEvent } from '../database/schemas/usage-event.schema.js';
 import { DemoLanguageModel } from '../models/demo-model.js';
 import { MODEL_SEED } from '../models/registry.seed.js';
 import { modelsService, seedRows } from '../testing/fake-models.js';
-import { GatewayService, type GatewayEvent, type GatewayRequest } from './gateway.service.js';
+import { GatewayService, outputRoom, type GatewayEvent, type GatewayRequest } from './gateway.service.js';
 
 /** In-memory stand-in for the credits ledger: enough to check hold → settle/release. */
 function fakeCredits(balance: number) {
@@ -152,6 +152,73 @@ describe('GatewayService', () => {
     expect(credits.calls.at(-1)).toEqual({ op: 'release' });
   });
 
+  it('asks the model to think briefly when the work is mostly writing', async () => {
+    const answer = (): LanguageModelV4StreamPart[] => [
+      { type: 'text-start', id: '1' },
+      { type: 'text-delta', id: '1', delta: 'Hi' },
+      { type: 'text-end', id: '1' },
+      {
+        type: 'finish',
+        finishReason: { unified: 'stop', raw: 'stop' },
+        usage: {
+          inputTokens: { total: 5, noCache: 5, cacheRead: 0, cacheWrite: 0 },
+          outputTokens: { total: 2, text: 2, reasoning: 0 },
+        },
+      },
+    ];
+    const lm = new MockLanguageModelV4({
+      doStream: async () => ({ stream: convertArrayToReadableStream(answer()) }),
+    });
+    const { gw } = setup({ lm: () => lm });
+    await collect(gw.stream(req({ effort: 'low' })));
+    expect(lm.doStreamCalls[0]!.providerOptions).toEqual({
+      openrouter: { reasoning: { effort: 'low', exclude: true } },
+    });
+    await collect(gw.stream(req({ key: 'k2' })));
+    expect(lm.doStreamCalls[1]!.providerOptions).toBeUndefined();
+  });
+
+  it('a model that goes quiet mid-answer fails after the idle limit instead of hanging', async () => {
+    const lm = new MockLanguageModelV4({
+      doStream: async () => ({
+        stream: new ReadableStream<LanguageModelV4StreamPart>({
+          start(c) {
+            c.enqueue({ type: 'text-start', id: '1' });
+            c.enqueue({ type: 'text-delta', id: '1', delta: 'Half an ans' });
+            // …and then nothing, ever
+          },
+        }),
+      }),
+    });
+    const { gw, credits, usage } = setup({ lm: () => lm });
+    gw.idleMs = 50;
+    await expect(collect(gw.stream(req()))).rejects.toMatchObject({ code: 'service_unavailable' });
+    expect(credits.calls.at(-1)).toEqual({ op: 'release' });
+    expect(usage[0]).toMatchObject({ outcome: 'failed', credits: 0 });
+  });
+
+  it('a model that finishes without writing anything is a failure, not an empty answer', async () => {
+    // Seen with Claude Sonnet through OpenRouter: the whole allowance went on hidden reasoning.
+    const parts: LanguageModelV4StreamPart[] = [
+      { type: 'reasoning-start', id: 'r' },
+      { type: 'reasoning-delta', id: 'r', delta: 'thinking…' },
+      { type: 'reasoning-end', id: 'r' },
+      {
+        type: 'finish',
+        finishReason: { unified: 'length', raw: 'length' },
+        usage: {
+          inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+          outputTokens: { total: 16000, text: 0, reasoning: 16000 },
+        },
+      } as LanguageModelV4StreamPart,
+    ];
+    const lm = new MockLanguageModelV4({ doStream: { stream: convertArrayToReadableStream(parts) } });
+    const { gw, credits, usage } = setup({ lm: () => lm });
+    await expect(collect(gw.stream(req()))).rejects.toMatchObject({ code: 'service_unavailable' });
+    expect(credits.calls.at(-1)).toEqual({ op: 'release' });
+    expect(usage[0]).toMatchObject({ outcome: 'failed', credits: 0 });
+  });
+
   describe('Auto fallback', () => {
     // Long enough for Auto's "balanced" list, which starts with Claude Sonnet (2 credits).
     const long = [{ role: 'user' as const, content: 'Plan a launch. '.repeat(30) }];
@@ -271,5 +338,16 @@ describe('GatewayService', () => {
     expect(events.at(-1)).toMatchObject({ type: 'finish', outcome: 'stopped', credits: 0 });
     expect(credits.calls.at(-1)).toEqual({ op: 'release' });
     expect(usage[0]).toMatchObject({ outcome: 'stopped', credits: 0 });
+  });
+});
+
+describe('outputRoom', () => {
+  it('lets Claude, GPT and Gemini write up to 64,000 tokens and keeps other models at 24,000', () => {
+    expect(outputRoom(64_000, 'Anthropic')).toBe(64_000);
+    expect(outputRoom(64_000, 'OpenAI')).toBe(64_000);
+    expect(outputRoom(90_000, 'Google')).toBe(64_000);
+    expect(outputRoom(64_000, 'DeepSeek')).toBe(24_000);
+    expect(outputRoom(2_500, 'Qwen')).toBe(2_500);
+    expect(outputRoom(undefined, 'Anthropic')).toBeUndefined();
   });
 });

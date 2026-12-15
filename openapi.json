@@ -3645,7 +3645,7 @@
             }
           }
         },
-        "summary": "Start a one-time payment (credit top-up or a month of a plan); returns the Stripe page",
+        "summary": "Start a one-time payment (credit top-up, or a month or a year of a plan); returns the Stripe page. A checkout for the same thing that is still open is returned instead (reused), unless fresh.",
         "tags": [
           "billing"
         ]
@@ -3689,6 +3689,858 @@
         "summary": "After paying: check the payment with Stripe and apply it if needed",
         "tags": [
           "billing"
+        ]
+      }
+    },
+    "/api/apps": {
+      "get": {
+        "operationId": "AppsController_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AppSummaryDto"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Apps in this space, most recently changed first",
+        "tags": [
+          "apps"
+        ]
+      },
+      "post": {
+        "operationId": "AppsController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAppDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Start an empty app",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/api/apps/{id}": {
+      "get": {
+        "operationId": "AppsController_detail",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "An app with its files and the history of changes",
+        "tags": [
+          "apps"
+        ]
+      },
+      "delete": {
+        "operationId": "AppsController_remove",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Delete an app",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/api/apps/{id}/progress": {
+      "get": {
+        "description": "For following a build with short requests: the page uses it when the build stream is cut (proxies end long requests), and when it opens an app that is still building.",
+        "operationId": "AppsController_progress",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppBuildStateDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "A light check-in on a build: what Jack is writing now, and which files are saved",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/api/apps/{id}/files": {
+      "put": {
+        "operationId": "AppsController_saveFile",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveAppFileDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Save a file you edited (or add a new one)",
+        "tags": [
+          "apps"
+        ]
+      },
+      "delete": {
+        "operationId": "AppsController_removeFile",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Delete one file (`?path=`)",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/api/apps/{id}/zip": {
+      "get": {
+        "operationId": "AppsController_zip",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The zip file"
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Download the whole project as a .zip",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/api/apps/{id}/plan": {
+      "post": {
+        "description": "Turns the idea into a plan anyone can read (what it is, who it is for, pages, features, look and colours, choices made for them). Saved on the app; the next build follows it. Send again with changes to refine it.",
+        "operationId": "AppsController_plan",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanAppDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanResultDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Jack works out the requirements first, in plain words",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/api/apps/{id}/brief": {
+      "put": {
+        "operationId": "AppsController_saveBrief",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BriefDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Save the plan after the person changed it",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/api/apps/{id}/build": {
+      "post": {
+        "description": "text/event-stream: `step` {text} → `model` → `note` {text} → `file-start` {path} → `file-delta` {path,text}… → `file-end` {path,content} (saved) | `file-removed` {path} … → `done` | `error` {app}. Building goes on if the page closes or the stream is cut; follow it with `GET /api/apps/{id}/progress`. Stop with `POST /api/apps/{id}/stop`: finished files are kept.",
+        "operationId": "AppsController_build",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BuildAppDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Event stream"
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Ask Jack to build or change the app, streamed file by file",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/api/apps/{id}/assets": {
+      "post": {
+        "description": "It goes into the project under images/ and is never changed. Mention its path in `images` when asking Jack to build or change, so Jack sees it and uses it (\"use this photo in the hero\").",
+        "operationId": "AppsController_addAsset",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddAppAssetDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppAssetDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Upload a picture for the app (PNG, JPEG, WebP or GIF, up to 3 MB)",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/api/apps/{id}/assets/{path}": {
+      "get": {
+        "operationId": "AppsController_asset",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The picture"
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "A picture uploaded for the app (for its owner’s preview)",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/api/apps/{id}/estimate": {
+      "get": {
+        "operationId": "AppsController_estimate",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppEstimateDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "About what building, changing or finishing this app costs, and the balance",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/api/apps/{id}/address": {
+      "get": {
+        "operationId": "AppsController_address",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddressDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The address this app would be put online at (nothing is claimed)",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/api/apps/{id}/publish": {
+      "post": {
+        "description": "The first time this picks the address (from your name and the app’s name, or the `slug` you send) and keeps it for good. Calling it again puts the latest version online at the same address.",
+        "operationId": "AppsController_publish",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishAppDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Put the app online at /<your-handle>/<project>",
+        "tags": [
+          "apps"
+        ]
+      },
+      "delete": {
+        "operationId": "AppsController_unpublish",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Take the app offline (the address stays yours)",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/api/apps/{id}/stop": {
+      "post": {
+        "operationId": "AppsController_stop",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StopAppResultDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Stop building (finished files are kept)",
+        "tags": [
+          "apps"
         ]
       }
     },
@@ -4256,6 +5108,25 @@
           "emailVerified"
         ]
       },
+      "MeEndedPlanDto": {
+        "type": "object",
+        "properties": {
+          "plan": {
+            "type": "string",
+            "enum": [
+              "pro",
+              "plus"
+            ]
+          },
+          "at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "plan",
+          "at"
+        ]
+      },
       "MeWorkspaceDto": {
         "type": "object",
         "properties": {
@@ -4269,19 +5140,37 @@
             "type": "string",
             "enum": [
               "free",
-              "pro"
+              "pro",
+              "plus"
             ]
           },
           "periodEnd": {
             "type": "string",
             "description": "When plan credits reset"
+          },
+          "paidUntil": {
+            "type": "string",
+            "nullable": true,
+            "description": "The paid plan is paid up to here; it does not renew by itself (null: Free or given by hand)"
+          },
+          "endedPlan": {
+            "nullable": true,
+            "description": "A paid plan that ran out in the last 14 days",
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MeEndedPlanDto"
+              }
+            ]
           }
         },
         "required": [
           "id",
           "name",
           "plan",
-          "periodEnd"
+          "periodEnd",
+          "paidUntil",
+          "endedPlan"
         ]
       },
       "MeCreditsDto": {
@@ -4757,6 +5646,25 @@
           "kind"
         ]
       },
+      "ChangeOfDto": {
+        "type": "object",
+        "properties": {
+          "imageId": {
+            "type": "string"
+          },
+          "index": {
+            "type": "number"
+          },
+          "thumbUrl": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "imageId",
+          "index",
+          "thumbUrl"
+        ]
+      },
       "DetailDto": {
         "type": "object",
         "properties": {
@@ -4899,6 +5807,48 @@
           "decidedAt"
         ]
       },
+      "PlanImageDto": {
+        "type": "object",
+        "properties": {
+          "index": {
+            "type": "number"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "waiting",
+              "done",
+              "failed",
+              "cancelled"
+            ]
+          },
+          "url": {
+            "type": "string",
+            "nullable": true,
+            "description": "Full picture (PNG); add ?download=1 to save it"
+          },
+          "thumbUrl": {
+            "type": "string",
+            "nullable": true
+          },
+          "width": {
+            "type": "number",
+            "nullable": true
+          },
+          "height": {
+            "type": "number",
+            "nullable": true
+          }
+        },
+        "required": [
+          "index",
+          "status",
+          "url",
+          "thumbUrl",
+          "width",
+          "height"
+        ]
+      },
       "PlanStepDto": {
         "type": "object",
         "properties": {
@@ -4954,6 +5904,22 @@
           "result": {
             "type": "string",
             "description": "What a finished step found (Jack’s browser), in Markdown"
+          },
+          "images": {
+            "description": "Image steps: the pictures, shown in the chat (a place for each one still coming)",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlanImageDto"
+            }
+          },
+          "imageId": {
+            "type": "string",
+            "description": "Image steps: the image batch (for Change and AI Image)"
+          },
+          "ratio": {
+            "type": "string",
+            "example": "1:1",
+            "description": "Image steps: the pictures’ shape"
           }
         },
         "required": [
@@ -5050,6 +6016,16 @@
               "$ref": "#/components/schemas/AttachmentDto"
             }
           },
+          "changeOf": {
+            "nullable": true,
+            "description": "A person’s message asking to change one of Jack’s pictures (the picture it means)",
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ChangeOfDto"
+              }
+            ]
+          },
           "plan": {
             "description": "What Jack started with his tools for this answer",
             "type": "array",
@@ -5078,6 +6054,7 @@
           "error",
           "createdAt",
           "attachments",
+          "changeOf",
           "plan",
           "learned"
         ]
@@ -5361,6 +6338,24 @@
           "value"
         ]
       },
+      "ChangePictureDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The image batch (PlanStep.imageId)"
+          },
+          "index": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 7
+          }
+        },
+        "required": [
+          "id",
+          "index"
+        ]
+      },
       "SendMessageDto": {
         "type": "object",
         "properties": {
@@ -5379,6 +6374,14 @@
           "model": {
             "type": "string",
             "description": "A model key or \"auto\"; defaults to the chat’s model"
+          },
+          "changeImage": {
+            "description": "Change this picture of Jack’s (its Change button) as the text says, instead of new pictures",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ChangePictureDto"
+              }
+            ]
           }
         },
         "required": [
@@ -6394,7 +7397,20 @@
             "description": "Things to leave out"
           },
           "reference": {
-            "$ref": "#/components/schemas/ReferenceInputDto"
+            "description": "One reference (older clients); use references",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ReferenceInputDto"
+              }
+            ]
+          },
+          "references": {
+            "maxItems": 4,
+            "description": "Up to 4 reference images, in order, each with what it should guide",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReferenceInputDto"
+            }
           }
         },
         "required": [
@@ -6593,12 +7609,20 @@
           },
           "reference": {
             "nullable": true,
+            "description": "The first reference image",
             "type": "object",
             "allOf": [
               {
                 "$ref": "#/components/schemas/ImageReferenceDto"
               }
             ]
+          },
+          "references": {
+            "description": "Every reference image used, in order",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImageReferenceDto"
+            }
           },
           "error": {
             "nullable": true,
@@ -6635,6 +7659,7 @@
           "kind",
           "source",
           "reference",
+          "references",
           "error",
           "createdAt",
           "updatedAt"
@@ -7534,6 +8559,30 @@
           "nextCursor"
         ]
       },
+      "EndedPlanDto": {
+        "type": "object",
+        "properties": {
+          "plan": {
+            "type": "string",
+            "enum": [
+              "pro",
+              "plus"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "example": "Jack Personal"
+          },
+          "at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "plan",
+          "label",
+          "at"
+        ]
+      },
       "PlanInfoDto": {
         "type": "object",
         "properties": {
@@ -7541,7 +8590,8 @@
             "type": "string",
             "enum": [
               "free",
-              "pro"
+              "pro",
+              "plus"
             ]
           },
           "label": {
@@ -7549,7 +8599,8 @@
             "example": "Free"
           },
           "monthlyCredits": {
-            "type": "number"
+            "type": "number",
+            "description": "Plan credits each month (unused ones expire at the month’s end)"
           },
           "periodStart": {
             "type": "string"
@@ -7561,7 +8612,31 @@
           "paidUntil": {
             "type": "string",
             "nullable": true,
-            "description": "Paid plans: paid up to this moment (one-time payments, no automatic renewal)"
+            "description": "The paid plan is paid up to this moment and then goes back to Free unless paid again (null: Free, or given by hand)"
+          },
+          "interval": {
+            "type": "string",
+            "enum": [
+              "month",
+              "year"
+            ],
+            "nullable": true,
+            "description": "How the plan was last bought"
+          },
+          "boughtAt": {
+            "type": "string",
+            "nullable": true,
+            "description": "When the current paid term started"
+          },
+          "ended": {
+            "nullable": true,
+            "description": "A paid plan that ran out in the last 30 days",
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EndedPlanDto"
+              }
+            ]
           }
         },
         "required": [
@@ -7570,7 +8645,10 @@
           "monthlyCredits",
           "periodStart",
           "periodEnd",
-          "paidUntil"
+          "paidUntil",
+          "interval",
+          "boughtAt",
+          "ended"
         ]
       },
       "CreditsInfoDto": {
@@ -7636,6 +8714,64 @@
           "credits"
         ]
       },
+      "PlanOfferDto": {
+        "type": "object",
+        "properties": {
+          "plan": {
+            "type": "string",
+            "enum": [
+              "pro",
+              "plus"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "example": "Jack Plus"
+          },
+          "interval": {
+            "type": "string",
+            "enum": [
+              "month",
+              "year"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "buy",
+              "renew",
+              "upgrade"
+            ],
+            "description": "A new term from today, one more term after the one paid for, or Personal → Plus for the time left"
+          },
+          "cents": {
+            "type": "number",
+            "description": "What it costs this account now, in US cents (an upgrade pays the difference for the time left)"
+          },
+          "credits": {
+            "type": "number",
+            "description": "Credits added right away"
+          },
+          "monthlyCredits": {
+            "type": "number",
+            "description": "Credits each month while the plan is paid up"
+          },
+          "until": {
+            "type": "string",
+            "description": "Paid up to here afterwards"
+          }
+        },
+        "required": [
+          "plan",
+          "label",
+          "interval",
+          "kind",
+          "cents",
+          "credits",
+          "monthlyCredits",
+          "until"
+        ]
+      },
       "BillingSummaryDto": {
         "type": "object",
         "properties": {
@@ -7658,6 +8794,22 @@
           "usedThisPeriod": {
             "type": "number",
             "description": "Credits used this period"
+          },
+          "offers": {
+            "description": "What this account can buy: Personal then Plus, month then year",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlanOfferDto"
+            }
+          },
+          "payments": {
+            "type": "string",
+            "enum": [
+              "live",
+              "sample",
+              "off"
+            ],
+            "description": "Stripe, the local stand-in, or off"
           }
         },
         "required": [
@@ -7665,7 +8817,9 @@
           "credits",
           "storage",
           "byTool",
-          "usedThisPeriod"
+          "usedThisPeriod",
+          "offers",
+          "payments"
         ]
       },
       "HistoryItemDto": {
@@ -7736,20 +8890,75 @@
             "type": "string",
             "example": "1,200 credits"
           },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "topup",
+              "plan"
+            ]
+          },
+          "product": {
+            "type": "string"
+          },
+          "credits": {
+            "type": "number"
+          },
           "amountCents": {
             "type": "number",
             "description": "US cents"
           },
           "currency": {
             "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "paid",
+              "refunded",
+              "partly_refunded",
+              "failed",
+              "disputed"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "nullable": true
+          },
+          "receiptUrl": {
+            "type": "string",
+            "nullable": true,
+            "description": "Stripe’s receipt page"
+          },
+          "refundedCents": {
+            "type": "number",
+            "description": "US cents refunded"
+          },
+          "until": {
+            "type": "string",
+            "nullable": true,
+            "description": "Plans: paid up to here once applied"
+          },
+          "monthlyCredits": {
+            "type": "number",
+            "nullable": true,
+            "description": "Plans: credits each month"
           }
         },
         "required": [
           "id",
           "at",
           "item",
+          "kind",
+          "product",
+          "credits",
           "amountCents",
-          "currency"
+          "currency",
+          "status",
+          "note",
+          "receiptUrl",
+          "refundedCents",
+          "until",
+          "monthlyCredits"
         ]
       },
       "PaymentsDto": {
@@ -7798,9 +9007,27 @@
           "plan": {
             "type": "string",
             "enum": [
-              "pro"
+              "pro",
+              "plus"
             ],
-            "description": "Plans: the plan to pay a month of"
+            "description": "Plans: the plan to buy"
+          },
+          "interval": {
+            "type": "string",
+            "enum": [
+              "month",
+              "year"
+            ],
+            "description": "Plans: a month or a year (an upgrade is always for the rest of the current term)"
+          },
+          "fresh": {
+            "type": "boolean",
+            "description": "Close a checkout for the same thing that is still open, and start a new one"
+          },
+          "returnTo": {
+            "type": "string",
+            "example": "/apps/6750c0ffee0000000000abcd",
+            "description": "A project to come back to after paying"
           }
         },
         "required": [
@@ -7813,10 +9040,15 @@
           "url": {
             "type": "string",
             "description": "Stripe Checkout page to send the person to"
+          },
+          "reused": {
+            "type": "boolean",
+            "description": "A checkout for the same thing was already open; this is that one"
           }
         },
         "required": [
-          "url"
+          "url",
+          "reused"
         ]
       },
       "CheckoutResultDto": {
@@ -7827,7 +9059,9 @@
             "enum": [
               "paid",
               "pending",
-              "unpaid"
+              "unpaid",
+              "refunded",
+              "failed"
             ]
           },
           "kind": {
@@ -7837,19 +9071,830 @@
               "plan"
             ]
           },
+          "product": {
+            "type": "string",
+            "description": "Pack id or plan key"
+          },
           "credits": {
-            "type": "number"
+            "type": "number",
+            "description": "Credits this payment added"
+          },
+          "amountCents": {
+            "type": "number",
+            "description": "US cents"
+          },
+          "plan": {
+            "type": "string",
+            "enum": [
+              "free",
+              "pro",
+              "plus"
+            ],
+            "description": "The plan the account is on now"
           },
           "paidUntil": {
             "type": "string",
+            "nullable": true,
+            "description": "The plan is paid up to here (null: Free, or given by hand)"
+          },
+          "receiptUrl": {
+            "type": "string",
             "nullable": true
+          },
+          "note": {
+            "type": "string",
+            "nullable": true,
+            "description": "Why it was refunded, for example"
           }
         },
         "required": [
           "status",
           "kind",
+          "product",
           "credits",
-          "paidUntil"
+          "amountCents",
+          "plan",
+          "paidUntil",
+          "receiptUrl",
+          "note"
+        ]
+      },
+      "LiveDto": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "example": "/ayesha-khan/sunrise-bakery",
+            "description": "Add the website’s address in front"
+          },
+          "handle": {
+            "type": "string",
+            "example": "ayesha-khan"
+          },
+          "slug": {
+            "type": "string",
+            "example": "sunrise-bakery"
+          },
+          "online": {
+            "type": "boolean",
+            "description": "False while it is taken offline; the address is kept for later"
+          },
+          "version": {
+            "type": "number",
+            "description": "How many times it has been put online (1 the first time)"
+          },
+          "publishedAt": {
+            "type": "string",
+            "nullable": true
+          },
+          "behind": {
+            "type": "boolean",
+            "description": "True when the app has changes that visitors can’t see yet"
+          }
+        },
+        "required": [
+          "path",
+          "handle",
+          "slug",
+          "online",
+          "version",
+          "publishedAt",
+          "behind"
+        ]
+      },
+      "AppSummaryDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "website",
+              "mobile"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "idle",
+              "building",
+              "ready",
+              "stopped",
+              "failed",
+              "paused"
+            ]
+          },
+          "fileCount": {
+            "type": "number"
+          },
+          "credits": {
+            "type": "number"
+          },
+          "updatedAt": {
+            "type": "string"
+          },
+          "live": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LiveDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "status",
+          "fileCount",
+          "credits",
+          "updatedAt",
+          "live"
+        ]
+      },
+      "CreateAppDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "website",
+              "mobile"
+            ],
+            "default": "website"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "AppFileDto": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "example": "index.html"
+          },
+          "content": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "content"
+        ]
+      },
+      "AppStepDto": {
+        "type": "object",
+        "properties": {
+          "request": {
+            "type": "string"
+          },
+          "images": {
+            "description": "Pictures attached to the request (their paths)",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "note": {
+            "type": "string",
+            "description": "What Jack said it was doing"
+          },
+          "changed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "removed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "request",
+          "images",
+          "note",
+          "changed",
+          "removed",
+          "at"
+        ]
+      },
+      "BriefPageDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "what": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "what"
+        ]
+      },
+      "BriefSectionDto": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "string"
+          },
+          "blocks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "page",
+          "blocks"
+        ]
+      },
+      "BriefColorDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "hex": {
+            "type": "string",
+            "example": "#1a73e8"
+          }
+        },
+        "required": [
+          "name",
+          "hex"
+        ]
+      },
+      "BriefLookDto": {
+        "type": "object",
+        "properties": {
+          "mood": {
+            "type": "string"
+          },
+          "colors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BriefColorDto"
+            }
+          },
+          "style": {
+            "type": "string"
+          },
+          "fonts": {
+            "type": "string",
+            "description": "serif, sans, rounded or mono"
+          },
+          "layout": {
+            "type": "string",
+            "description": "split, center, left-visual or poster"
+          }
+        },
+        "required": [
+          "mood",
+          "colors",
+          "style"
+        ]
+      },
+      "BriefDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "audience": {
+            "type": "string"
+          },
+          "goal": {
+            "type": "string"
+          },
+          "pages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BriefPageDto"
+            }
+          },
+          "features": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "type": {
+            "type": "string",
+            "description": "The kind of site, e.g. bakery"
+          },
+          "sections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BriefSectionDto"
+            }
+          },
+          "look": {
+            "$ref": "#/components/schemas/BriefLookDto"
+          },
+          "content": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "assumptions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "questions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "name",
+          "summary",
+          "audience",
+          "goal",
+          "pages",
+          "features",
+          "look",
+          "content",
+          "assumptions",
+          "questions"
+        ]
+      },
+      "AppPendingDto": {
+        "type": "object",
+        "properties": {
+          "what": {
+            "description": "What is left, in plain words",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "what"
+        ]
+      },
+      "AppProgressDto": {
+        "type": "object",
+        "properties": {
+          "step": {
+            "type": "string",
+            "example": "Building the whole website"
+          },
+          "path": {
+            "type": "string",
+            "nullable": true,
+            "description": "The file being written"
+          },
+          "text": {
+            "type": "string",
+            "description": "What is written of that file so far"
+          },
+          "note": {
+            "type": "string",
+            "description": "What Jack said about this step"
+          },
+          "thinking": {
+            "type": "string",
+            "description": "What Jack is thinking before he writes (the latest part)"
+          },
+          "startedAt": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string",
+            "description": "When this was saved (about every 2 seconds while writing)"
+          }
+        },
+        "required": [
+          "step",
+          "path",
+          "text",
+          "note",
+          "thinking",
+          "startedAt",
+          "at"
+        ]
+      },
+      "AppAssetDto": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "example": "images/shop-front-3f9a.webp",
+            "description": "Where it sits in the project"
+          },
+          "name": {
+            "type": "string",
+            "example": "shop-front.jpg",
+            "description": "Its name on the person’s device"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "image/png",
+              "image/jpeg",
+              "image/webp",
+              "image/gif"
+            ]
+          },
+          "size": {
+            "type": "number",
+            "description": "Bytes"
+          },
+          "width": {
+            "type": "number"
+          },
+          "height": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "path",
+          "name",
+          "type",
+          "size",
+          "width",
+          "height"
+        ]
+      },
+      "AppDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "website",
+              "mobile"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "idle",
+              "building",
+              "ready",
+              "stopped",
+              "failed",
+              "paused"
+            ]
+          },
+          "fileCount": {
+            "type": "number"
+          },
+          "credits": {
+            "type": "number"
+          },
+          "updatedAt": {
+            "type": "string"
+          },
+          "live": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LiveDto"
+              }
+            ]
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AppFileDto"
+            }
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AppStepDto"
+            }
+          },
+          "error": {
+            "type": "string",
+            "nullable": true
+          },
+          "brief": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BriefDto"
+              }
+            ]
+          },
+          "pending": {
+            "nullable": true,
+            "description": "Paused: what is left to build",
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AppPendingDto"
+              }
+            ]
+          },
+          "progress": {
+            "nullable": true,
+            "description": "While building: what Jack is doing now",
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AppProgressDto"
+              }
+            ]
+          },
+          "assets": {
+            "description": "Pictures the person uploaded, oldest first",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AppAssetDto"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "status",
+          "fileCount",
+          "credits",
+          "updatedAt",
+          "live",
+          "files",
+          "steps",
+          "error",
+          "brief",
+          "pending",
+          "progress",
+          "assets"
+        ]
+      },
+      "AppFileSizeDto": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "size": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "path",
+          "size"
+        ]
+      },
+      "AppBuildStateDto": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "idle",
+              "building",
+              "ready",
+              "stopped",
+              "failed",
+              "paused"
+            ]
+          },
+          "error": {
+            "type": "string",
+            "nullable": true
+          },
+          "progress": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AppProgressDto"
+              }
+            ]
+          },
+          "files": {
+            "description": "Saved files (fetch the app when these change)",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AppFileSizeDto"
+            }
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "error",
+          "progress",
+          "files",
+          "updatedAt"
+        ]
+      },
+      "SaveAppFileDto": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "example": "app.js"
+          },
+          "content": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "content"
+        ]
+      },
+      "PlanAppDto": {
+        "type": "object",
+        "properties": {
+          "request": {
+            "type": "string",
+            "maxLength": 4000,
+            "description": "The idea, in the person’s own words"
+          },
+          "model": {
+            "type": "string",
+            "description": "A model key or \"auto\""
+          }
+        },
+        "required": [
+          "request"
+        ]
+      },
+      "PlanResultDto": {
+        "type": "object",
+        "properties": {
+          "brief": {
+            "$ref": "#/components/schemas/BriefDto"
+          },
+          "name": {
+            "type": "string"
+          },
+          "credits": {
+            "type": "number",
+            "description": "Credits this plan cost"
+          }
+        },
+        "required": [
+          "brief",
+          "name",
+          "credits"
+        ]
+      },
+      "BuildAppDto": {
+        "type": "object",
+        "properties": {
+          "request": {
+            "type": "string",
+            "maxLength": 4000,
+            "description": "What to build, or what to change"
+          },
+          "resume": {
+            "type": "boolean",
+            "description": "Carry on a build that paused when credits ran out"
+          },
+          "images": {
+            "description": "Pictures attached to this request (their paths, from POST /api/apps/{id}/assets)",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "model": {
+            "type": "string",
+            "description": "A model key or \"auto\""
+          }
+        }
+      },
+      "AddAppAssetDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120,
+            "example": "shop-front.jpg"
+          },
+          "data": {
+            "type": "string",
+            "description": "The picture, base64 (PNG, JPEG, WebP or GIF, up to 3 MB)"
+          },
+          "width": {
+            "type": "number"
+          },
+          "height": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "name",
+          "data"
+        ]
+      },
+      "AppEstimateDto": {
+        "type": "object",
+        "properties": {
+          "balance": {
+            "type": "number",
+            "description": "Credits the account can spend now"
+          },
+          "build": {
+            "type": "number",
+            "description": "About what building this plan costs (first build, with its checks)"
+          },
+          "change": {
+            "type": "number",
+            "description": "About what one change to the current files costs"
+          },
+          "finish": {
+            "type": "number",
+            "nullable": true,
+            "description": "About what finishing a paused build costs"
+          }
+        },
+        "required": [
+          "balance",
+          "build",
+          "change",
+          "finish"
+        ]
+      },
+      "AddressDto": {
+        "type": "object",
+        "properties": {
+          "handle": {
+            "type": "string",
+            "example": "ayesha-khan"
+          },
+          "slug": {
+            "type": "string",
+            "example": "sunrise-bakery"
+          },
+          "fixed": {
+            "type": "boolean",
+            "description": "True when the app already has this address (it is online or was before)"
+          }
+        },
+        "required": [
+          "handle",
+          "slug",
+          "fixed"
+        ]
+      },
+      "PublishAppDto": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string",
+            "example": "sunrise-bakery",
+            "description": "The project part of the address (first time only). Letters, numbers and hyphens."
+          }
+        }
+      },
+      "StopAppResultDto": {
+        "type": "object",
+        "properties": {
+          "stopped": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "stopped"
         ]
       },
       "SpacePersonalDto": {

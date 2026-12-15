@@ -6,7 +6,7 @@ import { AppError } from '../common/api-error.js';
 import { liveRuns, runKey } from '../common/live-runs.js';
 import { Chat, Message, type JackStep } from '../database/schemas/chat.schema.js';
 import type { Plan, SpaceKind } from '../database/schemas/workspace.schema.js';
-import { JackService, type LiveStep } from '../jack/jack.service.js';
+import { JackService, type ChatPicture, type LiveStep } from '../jack/jack.service.js';
 import { JACK_SYSTEM_PROMPT, stepsContext, toolResultsNote } from '../jack/jack.logic.js';
 import { assistantOf, type AssistantName } from '../assistant/assistant-name.js';
 import { MemoryService } from '../memory/memory.service.js';
@@ -63,6 +63,8 @@ export interface Run {
   keepAuto?: boolean;
   /** A new message: Jack may use his tools (documents, images, the team) before answering. */
   jack?: boolean;
+  /** The person asked to change this picture (its Change button): Jack changes it, nothing else. */
+  changeImage?: { id: string; index: number };
 }
 
 /** An answer still "streaming" after this long was cut off (e.g. a server restart). */
@@ -224,10 +226,14 @@ export class ChatsService {
   async prepareSend(
     actor: Actor,
     chatId: string,
-    input: { text: string; model?: string; fileIds?: string[] },
+    input: { text: string; model?: string; fileIds?: string[]; changeImage?: { id: string; index: number } },
   ): Promise<Run> {
     const text = input.text.trim();
     const fileIds = input.fileIds ?? [];
+    if (input.changeImage && !text)
+      throw new AppError('validation_failed', 'Say what to change in the picture.', 422, {
+        fields: { text: 'required' },
+      });
     if (!text && !fileIds.length)
       throw new AppError('validation_failed', 'Write a message first.', 422, {
         fields: { text: 'required' },
@@ -241,6 +247,12 @@ export class ChatsService {
     const model = input.model ?? chat.model ?? AUTO;
     await this.models.assertSelectable(model, actor.plan);
 
+    if (input.changeImage && !(await this.jack?.pictureReady(actor.workspaceId, input.changeImage)))
+      throw new AppError(
+        'not_found',
+        'That picture isn’t there any more. Ask for a new one instead.',
+        HttpStatus.NOT_FOUND,
+      );
     const attached = fileIds.length ? await this.files!.forMessage(actor, fileIds, chat._id) : [];
     const attachments = attached.map((f) => ({ fileId: f._id, name: f.name, kind: f.kind }));
     const prior = await this.history(actor, chat._id);
@@ -253,6 +265,9 @@ export class ChatsService {
       content: text,
       status: 'complete' as const,
       attachments,
+      ...(input.changeImage && {
+        changeOf: { imageId: input.changeImage.id, index: input.changeImage.index },
+      }),
     });
     const named = text || attachments.map((a) => a.name).join(', ');
     const answer = await this.messages.create({
@@ -285,11 +300,23 @@ export class ChatsService {
       userMessage: userMessage.toObject() as unknown as MessageLean,
       answer: answer.toObject() as unknown as MessageLean,
       history: buildHistory(
-        [...prior, { role: 'user' as const, content: text, status: 'complete', attachments }].map(modelText),
+        [
+          ...prior,
+          {
+            role: 'user' as const,
+            content: text,
+            status: 'complete',
+            attachments,
+            ...(input.changeImage && {
+              changeOf: { imageId: input.changeImage.id, index: input.changeImage.index },
+            }),
+          },
+        ].map(modelText),
       ),
       model,
       prefix: '',
       jack: true,
+      changeImage: input.changeImage,
     };
   }
 
@@ -427,7 +454,7 @@ export class ChatsService {
               { $set: { content: run.prefix && text ? run.prefix + text : run.prefix || text } },
             );
           }
-        } else {
+        } else if (e.type === 'finish') {
           credits = e.credits;
           status = e.outcome === 'ok' ? 'complete' : 'stopped';
         }
@@ -492,6 +519,26 @@ export class ChatsService {
     requestId?: string,
   ): Promise<{ steps: JackStep[]; reads: string[] }> {
     const { actor, answer } = run;
+    const pictures = () => this.attachedPictures(run);
+    // The Change button under a picture: change that picture, nothing else.
+    if (run.changeImage) {
+      const r = await this.jack!.start(
+        actor,
+        {
+          tool: 'image',
+          title: titleFrom(run.userMessage?.content ?? 'Change the picture'),
+          brief: run.userMessage?.content ?? '',
+          docType: 'other',
+          count: 1,
+          to: '',
+          when: '',
+          fromImage: true,
+        },
+        run.model,
+        { chatId: run.chat._id, changeImage: run.changeImage, pictures },
+      );
+      return { steps: [r.step], reads: [] };
+    }
     let planned;
     try {
       planned = await this.jack!.plan(actor, {
@@ -511,14 +558,66 @@ export class ChatsService {
     const reads: string[] = [];
     for (const step of planned) {
       if (signal.aborted) break;
+      // "Make it brighter": change the latest picture in this chat (a new one if there is none).
+      const changeImage = step.tool === 'image' && step.fromImage ? await this.latestPicture(run) : undefined;
       const r = await this.jack!.start(actor, step, run.model, {
         chatId: run.chat._id,
         projectId: run.chat.projectId?.toHexString(),
+        changeImage,
+        pictures,
       });
       steps.push(r.step);
       if (r.read) reads.push(r.read);
     }
     return { steps, reads };
+  }
+
+  /**
+   * Pictures attached to the person's message, in order, for Jack's image step to use (loaded
+   * only when there is one). Files deleted since, or no longer readable, are left out.
+   */
+  private async attachedPictures(run: Run): Promise<ChatPicture[]> {
+    const pics = (run.userMessage?.attachments ?? []).filter((a) => a.kind === 'image');
+    if (!pics.length || !this.files) return [];
+    const texts = await this.files.texts(
+      run.actor.workspaceId,
+      pics.map((p) => p.fileId),
+    );
+    const loaded = await Promise.all(
+      pics.map(async (p): Promise<ChatPicture | null> => {
+        try {
+          const f = await this.files!.download(run.actor, p.fileId.toHexString());
+          return { bytes: f.bytes, name: f.name, text: texts.get(p.fileId.toHexString())?.text };
+        } catch {
+          return null;
+        }
+      }),
+    );
+    return loaded.filter((p): p is ChatPicture => p !== null);
+  }
+
+  /** The newest picture Jack made in this chat that is still there, for "make it brighter". */
+  private async latestPicture(run: Run): Promise<{ id: string; index: number } | undefined> {
+    const rows = await this.messages
+      .find(
+        scoped<Message>(run.actor.workspaceId, {
+          chatId: run.chat._id,
+          role: 'assistant',
+          _id: { $ne: run.answer._id },
+          'plan.tool': 'image',
+        }),
+        { plan: 1 },
+      )
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(10)
+      .lean<Pick<MessageLean, 'plan'>[]>();
+    for (const m of rows)
+      for (const s of [...(m.plan ?? [])].reverse()) {
+        if (s.tool !== 'image' || !s.ref?.id) continue;
+        const index = await this.jack!.firstPicture(run.actor.workspaceId, s.ref.id);
+        if (index !== null) return { id: s.ref.id, index };
+      }
+    return undefined;
   }
 
   /** Jack's instructions: who he is, what he knows in this space, and which apps he can use. */
@@ -728,6 +827,13 @@ export class ChatsService {
         : (m.error ?? null),
       createdAt: new Date(m.createdAt).toISOString(),
       attachments: (m.attachments ?? []).map(toAttachment),
+      changeOf: m.changeOf
+        ? {
+            imageId: m.changeOf.imageId,
+            index: m.changeOf.index,
+            thumbUrl: `/api/images/${m.changeOf.imageId}/files/${m.changeOf.index}?variant=thumb`,
+          }
+        : null,
       plan: this.jack && m.plan?.length ? await this.jack.live(m.workspaceId, m.plan) : [],
       learned: m.learned ?? [],
     };
@@ -749,8 +855,13 @@ function decodeCursor(cursor: string): { at: Date; id: Types.ObjectId } | null {
 }
 
 /** What the model sees of a stored message: its text, plus which files came with it. */
-function modelText<T extends { content: string; attachments?: { name: string }[] }>(m: T): T {
-  if (!m.attachments?.length) return m;
+function modelText<
+  T extends { content: string; attachments?: { name: string }[]; changeOf?: { index: number } },
+>(m: T): T {
+  const change = m.changeOf
+    ? `[Change picture ${m.changeOf.index + 1} you made earlier in this chat:]\n`
+    : '';
+  if (!m.attachments?.length) return change ? { ...m, content: change + m.content } : m;
   const names = m.attachments.map((a) => a.name).join(', ');
-  return { ...m, content: `${m.content}${m.content ? '\n\n' : ''}[Attached: ${names}]` };
+  return { ...m, content: `${change}${m.content}${m.content ? '\n\n' : ''}[Attached: ${names}]` };
 }

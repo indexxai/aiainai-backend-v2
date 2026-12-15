@@ -85,10 +85,12 @@ export function isServable(m: ModelInfo, av: Availability): boolean {
   return m.status === 'live' && routeOf(m, av) !== null;
 }
 
-export const allowedOn = (m: Pick<ModelInfo, 'plans'>, plan: Plan) => m.plans.includes(plan);
+/** Plus includes everything in Personal. */
+export const allowedOn = (m: Pick<ModelInfo, 'plans'>, plan: Plan) =>
+  m.plans.includes(plan) || (plan === 'plus' && m.plans.includes('pro'));
 
 /** Cheapest plan that includes the model, for the "Pro" badge. */
-export function requiredPlan(m: Pick<ModelInfo, 'plans'>): Plan {
+export function requiredPlan(m: Pick<ModelInfo, 'plans'>): 'free' | 'pro' {
   return m.plans.includes('free') ? 'free' : 'pro';
 }
 
@@ -103,6 +105,51 @@ export const AUTO_PREFERENCE = {
 } as const;
 
 export const QUICK_PROMPT_CHARS = 280;
+
+/**
+ * "Best": the strongest model on the person's plan, whatever the prompt length. For work where quality
+ * matters more than speed (building a website or app). Falls back down the list if a model fails.
+ */
+export const BEST = 'best';
+export const BEST_PREFERENCE = [
+  'claude-opus',
+  'gpt',
+  'claude-sonnet',
+  'gemini-pro',
+  'gpt-mini',
+  'claude-haiku',
+] as const;
+
+/**
+ * "Builder": for Websites & apps. Claude Sonnet writes the best front-end code for the cost, so it goes
+ * first, then Claude Opus; other models are used only when no Claude model can answer (no key, an
+ * outage), so a build never simply fails.
+ */
+export const BUILDER = 'builder';
+export const BUILDER_PREFERENCE = [
+  'claude-sonnet',
+  'claude-opus',
+  'gpt',
+  'gemini-pro',
+  'claude-haiku',
+  'gpt-mini',
+] as const;
+
+export function pickBest(
+  servable: ModelInfo[],
+  plan: Plan,
+  tried?: readonly string[],
+  preference: readonly string[] = BEST_PREFERENCE,
+): ModelInfo | null {
+  const candidates = servable.filter(
+    (m) => m.kind === 'text' && m.autoEligible && allowedOn(m, plan) && !tried?.includes(m.key),
+  );
+  for (const key of preference) {
+    const hit = candidates.find((m) => m.key === key);
+    if (hit) return hit;
+  }
+  return [...candidates].sort((a, b) => b.credits - a.credits || a.sortOrder - b.sortOrder)[0] ?? null;
+}
 
 /**
  * `tried` lists models that already failed this request. The fallback then goes cheaper: the

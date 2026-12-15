@@ -427,7 +427,7 @@ export class DocsService {
             const sofar = run.prefix && text ? `${run.prefix}\n\n${text.trimStart()}` : run.prefix || text;
             await this.docs.updateOne({ _id: doc._id, status: 'writing' }, { $set: { markdown: sofar } });
           }
-        } else {
+        } else if (e.type === 'finish') {
           charged = e.credits;
           finished = e.outcome === 'ok';
         }

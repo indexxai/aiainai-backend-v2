@@ -44,7 +44,9 @@ describeDb('Monthly plan credits (real MongoDB)', () => {
 
     // Pretend the period ended yesterday.
     const ended = new Date(Date.now() - 86_400_000);
-    await workspaces.updateOne({ _id: ws._id }, { $set: { periodEnd: ended } });
+    const started = new Date(ended);
+    started.setUTCMonth(started.getUTCMonth() - 1);
+    await workspaces.updateOne({ _id: ws._id }, { $set: { periodStart: started, periodEnd: ended } });
     const stale = (await workspaces.findById(ws._id))!;
     const [a, b] = await Promise.all([svc.renewIfDue(stale), svc.renewIfDue(stale)]);
     expect(a.periodEnd.getTime()).toBeGreaterThan(Date.now());

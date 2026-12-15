@@ -82,6 +82,11 @@ const sendInput = z
     text: z.string().max(MAX_MESSAGE_CHARS).default(''),
     model: modelKey.optional(),
     fileIds: z.array(z.string().max(40)).max(MAX_FILES_PER_MESSAGE).optional(),
+    /** Change this picture (from Jack's pictures in the chat) as the text says. */
+    changeImage: z
+      .object({ id: z.string().regex(/^[a-f\d]{24}$/i), index: z.number().int().min(0).max(7) })
+      .strict()
+      .optional(),
   })
   .strict();
 const runInput = z.object({ model: modelKey.optional() }).strict();

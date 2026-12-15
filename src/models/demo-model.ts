@@ -1,3 +1,4 @@
+import { parsePlan, sampleBrief, sampleBuild } from './demo-app.js';
 import type {
   LanguageModelV4,
   LanguageModelV4CallOptions,
@@ -41,12 +42,32 @@ export class DemoLanguageModel implements LanguageModelV4 {
   async doStream(options: LanguageModelV4CallOptions) {
     DemoLanguageModel.remember(options);
     const text = this.answer(options);
-    const words = text.match(/\S+\s*/g) ?? [text];
+    const building = isBuild(options);
+    const all = text.match(/\S+\s*/g) ?? [text];
+    // Four words per tick keeps the typing feel without making a long page take half a minute.
+    const words = Array.from({ length: Math.ceil(all.length / 4) }, (_, i) =>
+      all.slice(i * 4, i * 4 + 4).join(''),
+    );
     const delay = this.delayMs;
     const signal = options.abortSignal;
     const stream = new ReadableStream<LanguageModelV4StreamPart>({
       async start(controller) {
         controller.enqueue({ type: 'stream-start', warnings: [] });
+        // Real models think before they write (a minute or more for a new site); DEMO_THINK_MS
+        // plays that part so the page can be tried with it.
+        const think = building ? Number(process.env.DEMO_THINK_MS) || 0 : 0;
+        if (think > 0) {
+          controller.enqueue({ type: 'reasoning-start', id: 'r0' });
+          for (const line of DEMO_THOUGHTS) {
+            await new Promise((r) => setTimeout(r, think / DEMO_THOUGHTS.length));
+            if (signal?.aborted) {
+              controller.error(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+              return;
+            }
+            controller.enqueue({ type: 'reasoning-delta', id: 'r0', delta: line });
+          }
+          controller.enqueue({ type: 'reasoning-end', id: 'r0' });
+        }
         controller.enqueue({ type: 'text-start', id: 't0' });
         for (const w of words) {
           if (signal?.aborted) {
@@ -71,6 +92,12 @@ export class DemoLanguageModel implements LanguageModelV4 {
   private answer(options: LanguageModelV4CallOptions): string {
     const doc = sampleDocument(options);
     if (doc) return doc;
+    const system = options.prompt.find((m) => m.role === 'system');
+    const build = sampleBuild(
+      typeof system?.content === 'string' ? system.content : '',
+      lastUserText(options),
+    );
+    if (build) return build;
     const asked = lastUserText(options).trim().replace(/\s+/g, ' ');
     const quoted = asked.length > 120 ? `${asked.slice(0, 117)}…` : asked;
     return [
@@ -83,6 +110,20 @@ export class DemoLanguageModel implements LanguageModelV4 {
       .filter(Boolean)
       .join('\n\n');
   }
+}
+
+const DEMO_THOUGHTS = [
+  '**Reading the plan**\n\nThe page needs a menu, opening hours and an order form. ',
+  'Choosing a warm palette and a friendly serif for headings. ',
+  'Sketching the layout: a hero with the main button, then the menu in groups. ',
+  'Planning the order form so it is short and easy on a phone. ',
+];
+
+function isBuild(options: LanguageModelV4CallOptions): boolean {
+  const system = options.prompt.find((m) => m.role === 'system');
+  return (
+    sampleBuild(typeof system?.content === 'string' ? system.content : '', lastUserText(options)) !== null
+  );
 }
 
 function lastUserText(options: LanguageModelV4CallOptions): string {
@@ -123,7 +164,7 @@ function sampleObject(options: LanguageModelV4CallOptions): unknown {
   const schema = (fmt?.type === 'json' ? fmt.schema : undefined) as
     { properties?: Record<string, unknown> } | undefined;
   const text = allText(options);
-  if (schema?.properties && 'sections' in schema.properties) {
+  if (schema?.properties && 'sections' in schema.properties && !('pages' in schema.properties)) {
     const type = /Type:\s*([a-z-]+)/i.exec(text)?.[1]?.toLowerCase() ?? 'other';
     const brief = /Brief:\s*(.+)/i.exec(text)?.[1]?.trim() ?? 'Your document';
     const headings = OUTLINES[type] ?? OUTLINES.other!;
@@ -141,6 +182,18 @@ function sampleObject(options: LanguageModelV4CallOptions): unknown {
               ? 'Suggested'
               : 'Suggested — common in this kind of document',
       })),
+    };
+  }
+  if (schema?.properties && 'audience' in schema.properties && 'pages' in schema.properties) {
+    const said = lastUserText(options);
+    const asked = /"""\n([\s\S]*?)\n"""/.exec(said)?.[1] ?? said;
+    const b = sampleBrief(/a phone app/.test(said) ? 'mobile' : 'website', asked, parsePlan(said));
+    // Like a real model under strict structured output: every field present, null when not decided.
+    return {
+      ...b,
+      type: b.type ?? null,
+      sections: b.sections ?? null,
+      look: { ...b.look, fonts: b.look.fonts ?? null, layout: b.look.layout ?? null },
     };
   }
   if (schema?.properties && 'memories' in schema.properties) return sampleMemories(lastUserText(options));
@@ -220,10 +273,11 @@ function sampleJackPlan(
     count: number;
     to: string;
     when: string;
+    fromImage: boolean;
   };
   const steps: S[] = [];
-  const push = (x: Omit<S, 'to' | 'when'> & Partial<Pick<S, 'to' | 'when'>>) =>
-    steps.push({ to: '', when: '', ...x });
+  const push = (x: Omit<S, 'to' | 'when' | 'fromImage'> & Partial<Pick<S, 'to' | 'when' | 'fromImage'>>) =>
+    steps.push({ to: '', when: '', fromImage: false, ...x });
   const doc = /\b(document|doc|report|checklist|proposal|letter|plan for|write[- ]?up|meeting notes)\b/i.exec(
     m,
   );
@@ -245,7 +299,21 @@ function sampleJackPlan(
     push({ tool: 'doc', title: short(`${kind} — ${topic}`), brief: m, docType: type, count: 1 });
   }
   const pic = /\b(images?|pictures?|posters?|logos?|photos?|illustrations?|graphics?|flyers?)\b/i.exec(m);
-  if (pic) {
+  // "Make it brighter", "same but in blue": change the picture made earlier in the chat.
+  const change =
+    /^(?:make it|same but|now make it|change it|change the (?:picture|image|background|colou?rs?))\b/i.test(
+      m,
+    );
+  if (change) {
+    push({
+      tool: 'image',
+      title: short(`Change — ${m}`),
+      brief: m,
+      docType: 'other',
+      count: 1,
+      fromImage: true,
+    });
+  } else if (pic) {
     const n = /\b([1-4]|two|three|four)\b/i.exec(m)?.[1]?.toLowerCase();
     const count = n ? (({ two: 2, three: 3, four: 4 } as Record<string, number>)[n] ?? Number(n)) : 1;
     const what = pic[1]!.toLowerCase().replace(/s$/, '');

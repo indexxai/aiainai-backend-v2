@@ -14,8 +14,11 @@ import { AUTO } from '../models/models.logic.js';
 import { ModelsService } from '../models/models.service.js';
 import type { ImageRatio } from '../models/providers.js';
 import { StorageService } from '../storage/storage.service.js';
+import { planIncludes } from '../plans/plans.config.js';
 import type { ImageCapabilitiesDto, ImageGenerationDto, ImageListDto, ReferenceDto } from './images.dto.js';
 import {
+  changePrompt,
+  chatPicturesPrompt,
   CUTOUT_CREDITS,
   editPrompt,
   imagePrompt,
@@ -49,8 +52,15 @@ export interface CreateImages {
   negative?: string;
   /** An uploaded reference image (POST /api/images/references) and what it should guide. */
   reference?: { id: string; use: ReferenceUse };
+  /** Up to 4 reference images, in order (takes the place of `reference`). */
+  references?: { id: string; use: ReferenceUse }[];
   /** Jack (in a conversation) or an AI Crews agent asked for these; unset: the person. */
   madeBy?: 'jack' | 'team';
+  /**
+   * The references are pictures attached in a chat: the words say how to use each one (instead of
+   * a fixed style / layout / subject per picture).
+   */
+  fromChat?: boolean;
 }
 
 type Kind = (typeof IMAGE_KINDS)[number];
@@ -59,6 +69,8 @@ type ReferenceUse = (typeof REFERENCE_USES)[number];
 const improveSchema = z.object({ prompt: z.string() });
 /** Reference uploads: JPG, PNG or WebP up to 20 MB; stored as PNG, at most 2048 px on the long side. */
 export const MAX_REFERENCE_BYTES = 20 * 1024 * 1024;
+/** How many reference images one request can use. */
+export const MAX_REFERENCES = 4;
 const REFERENCE_PX = 2048;
 
 const PAGE = 20;
@@ -108,12 +120,24 @@ export class ImagesService implements OnModuleInit, OnModuleDestroy {
   async create(actor: Actor, input: CreateImages): Promise<ImageGenerationDto> {
     const style = input.style ?? 'none';
     const model = input.model ?? AUTO;
-    const ref = input.reference ? await this.loadReference(actor, input.reference.id) : null;
+    const asked = (input.references?.length ? input.references : input.reference ? [input.reference] : [])
+      // The same picture twice is sent once.
+      .filter((r, i, all) => all.findIndex((x) => x.id === r.id) === i);
+    if (asked.length > MAX_REFERENCES)
+      throw new AppError(
+        'validation_failed',
+        `Use up to ${MAX_REFERENCES} reference images.`,
+        HttpStatus.UNPROCESSABLE_ENTITY,
+      );
+    const refs = await Promise.all(
+      asked.map(async (r) => ({ ...(await this.loadReference(actor, r.id)), use: r.use })),
+    );
     // Plan / availability errors now, before anything is saved.
     await this.models.resolveImage(model, actor.plan, {
       style,
-      needsImageInput: !!ref,
+      needsImageInput: refs.length > 0,
     });
+    const saved = refs.map(({ key, name, use }) => ({ key, name, use }));
     return this.startBatch(
       actor,
       {
@@ -125,14 +149,22 @@ export class ImagesService implements OnModuleInit, OnModuleDestroy {
         count: input.count,
         hd: !!input.hd,
         style,
-        reference: ref && input.reference ? { key: ref.key, name: ref.name, use: input.reference.use } : null,
+        reference: saved[0] ?? null,
+        references: saved.length ? saved : undefined,
         madeBy: input.madeBy,
       },
       {
-        prompt: ref
-          ? referencePrompt(input.prompt, input.reference!.use, style, input.negative ?? '')
+        prompt: refs.length
+          ? input.fromChat
+            ? chatPicturesPrompt(input.prompt, refs.length, style, input.negative ?? '')
+            : referencePrompt(
+                input.prompt,
+                refs.map((r) => r.use),
+                style,
+                input.negative ?? '',
+              )
           : imagePrompt(input.prompt, style, input.negative ?? ''),
-        images: ref ? [{ bytes: ref.bytes, mediaType: 'image/png' }] : undefined,
+        images: refs.length ? refs.map((r) => ({ bytes: r.bytes, mediaType: 'image/png' })) : undefined,
       },
     );
   }
@@ -156,6 +188,85 @@ export class ImagesService implements OnModuleInit, OnModuleDestroy {
       },
       { prompt: variationPrompt(gen.prompt), images: [{ bytes, mediaType: 'image/png' }] },
     );
+  }
+
+  /**
+   * Change a whole picture as asked, from the chat ("make it night", "remove the text"). The
+   * picture goes to the model with the request, so the new one stays close to it. Where no image
+   * model that takes a picture can be used, a new picture is made from the first one's
+   * description and the change. The original is kept.
+   */
+  async change(
+    actor: Actor,
+    id: string,
+    index: number,
+    input: {
+      prompt: string;
+      madeBy?: 'jack' | 'team';
+      /** Pictures the person attached to use in the change (up to 3 more). */
+      pictures?: { bytes: Buffer; name: string }[];
+    },
+  ): Promise<ImageGenerationDto> {
+    const { gen, bytes } = await this.sourceImage(actor, id, index);
+    const extra = (input.pictures ?? []).slice(0, MAX_REFERENCES - 1);
+    const instruction = input.prompt.trim();
+    const style = gen.style ?? 'none';
+    const ratio = gen.ratio as ImageRatio;
+    if (!(await this.canUse(AUTO, actor.plan)))
+      return this.create(actor, {
+        prompt: `${gen.prompt.trim()}\nChange: ${instruction}`.slice(0, 1000),
+        ratio,
+        count: 1,
+        style,
+        hd: !!gen.hd,
+        madeBy: input.madeBy,
+      });
+    return this.startBatch(
+      actor,
+      {
+        kind: 'edit',
+        source: { id: gen._id, index },
+        prompt: instruction,
+        negative: '',
+        requestedModel: AUTO,
+        ratio,
+        count: 1,
+        hd: !!gen.hd,
+        style,
+        madeBy: input.madeBy,
+      },
+      {
+        prompt: changePrompt(instruction, extra.length),
+        images: [
+          { bytes, mediaType: 'image/png' },
+          ...(await Promise.all(
+            extra.map(async (p) => ({ bytes: await this.asPng(p.bytes), mediaType: 'image/png' })),
+          )),
+        ],
+      },
+    );
+  }
+
+  /**
+   * Store a picture attached in a chat (JPG, PNG, WebP or GIF) as a reference for POST /api/images,
+   * the same as an uploaded one.
+   */
+  async referenceFromPicture(actor: Actor, bytes: Buffer, name: string): Promise<ReferenceDto> {
+    return this.uploadReference(actor, await this.asPng(bytes), name.replace(/\.\w+$/, '') + '.png');
+  }
+
+  /** Whether this plan can use an image model that takes pictures (references, changes). */
+  async takesPictures(plan: Plan): Promise<boolean> {
+    return this.canUse(AUTO, plan);
+  }
+
+  /** A picture as a PNG at most REFERENCE_PX on the long side, the right way up. */
+  private asPng(bytes: Buffer): Promise<Buffer> {
+    return sharp(bytes)
+      .rotate()
+      .resize({ width: REFERENCE_PX, height: REFERENCE_PX, fit: 'inside', withoutEnlargement: true })
+      .png()
+      .toBuffer();
   }
 
   /**
@@ -195,7 +306,7 @@ export class ImagesService implements OnModuleInit, OnModuleDestroy {
     index: number,
     tool: 'upscale' | 'cutout',
   ): Promise<ImageGenerationDto> {
-    if (actor.plan !== TOOL_PLAN)
+    if (!planIncludes(actor.plan, TOOL_PLAN))
       throw new AppError(
         'upgrade_required',
         tool === 'upscale'
@@ -366,7 +477,7 @@ export class ImagesService implements OnModuleInit, OnModuleDestroy {
       upscale: tools.upscale,
       removeBackground: tools.cutout,
       toolsPlan: TOOL_PLAN,
-      toolsIncluded: actor.plan === TOOL_PLAN,
+      toolsIncluded: planIncludes(actor.plan, TOOL_PLAN),
       upscaleCredits: UPSCALE_CREDITS,
       removeBackgroundCredits: CUTOUT_CREDITS,
       variationCount: VARIATION_COUNT,
@@ -387,6 +498,7 @@ export class ImagesService implements OnModuleInit, OnModuleDestroy {
       hd: boolean;
       style: ImageStyle;
       reference?: { key: string; name: string; use: ReferenceUse } | null;
+      references?: { key: string; name: string; use: ReferenceUse }[];
       madeBy?: 'jack' | 'team';
     },
     send: { prompt: string; images?: { bytes: Buffer; mediaType: string }[]; mask?: Buffer },
@@ -716,6 +828,10 @@ export class ImagesService implements OnModuleInit, OnModuleDestroy {
       kind: g.kind ?? 'generate',
       source: g.source ? { id: String(g.source.id), index: g.source.index } : null,
       reference: g.reference ? { name: g.reference.name, use: g.reference.use } : null,
+      references: (g.references?.length ? g.references : g.reference ? [g.reference] : []).map((r) => ({
+        name: r.name,
+        use: r.use,
+      })),
       error: g.error ?? null,
       createdAt: new Date(g.createdAt).toISOString(),
       updatedAt: new Date(g.updatedAt).toISOString(),

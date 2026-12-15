@@ -30,6 +30,15 @@ export interface GatewayRequest {
   /** Aborting (the Stop button, a closed tab) ends the call; see `charge` rules below. */
   abortSignal?: AbortSignal;
   maxOutputTokens?: number;
+  /** Give up sooner than usual when the model sends nothing for this long (MODEL_IDLE_MS, 2 minutes, still caps it). */
+  idleMs?: number;
+  /**
+   * How hard the model thinks before it writes. Newer models (Claude Sonnet 5 and later) think at
+   * "high" unless told otherwise: a minute or more of silence before the first word, and hidden
+   * thinking tokens that are paid for. Work that is mostly writing (code, a long file) asks for
+   * "low". Only models that think are affected; the others ignore it.
+   */
+  effort?: 'low' | 'medium' | 'high';
   /**
    * Credits for this call instead of the model's per-message price (e.g. a document costs the
    * model price × a length factor). `onStop` decides the charge when stopped part-way.
@@ -37,6 +46,15 @@ export interface GatewayRequest {
   price?: { credits: number; onStop?: (textSoFar: string) => number };
   /** Added to the price for long inputs, e.g. attached files (1 credit per ~40,000 characters). */
   extraCredits?: number;
+  /**
+   * Charge by size instead of a fixed price: `hold` credits are reserved before the call, then
+   * `charge` decides from the tokens actually used (stopped part-way: from what was written).
+   * Anything above the hold is taken from what is left.
+   */
+  meter?: {
+    hold: (model: ModelInfo) => number;
+    charge: (model: ModelInfo, usage: { inputTokens: number; outputTokens: number }) => number;
+  };
 }
 
 export type GatewayEvent =
@@ -47,12 +65,16 @@ export type GatewayEvent =
       credits: number;
     }
   | { type: 'text'; delta: string }
+  /** What the model is thinking before it writes (a short summary, for showing progress). */
+  | { type: 'thinking'; delta: string }
   | {
       type: 'finish';
       outcome: 'ok' | 'stopped';
       /** Credits charged for this message (0 when stopped before any answer). */
       credits: number;
       usage: { inputTokens: number; outputTokens: number };
+      /** Why the model stopped writing: "stop" (done), "length" (out of room), … */
+      finishReason?: string;
     };
 
 /**
@@ -69,6 +91,9 @@ export type GatewayEvent =
 @Injectable()
 export class GatewayService {
   private readonly logger = new Logger(GatewayService.name);
+
+  /** How long a model may go quiet mid-answer before the call counts as failed. */
+  idleMs = Number(process.env.MODEL_IDLE_MS) || 120_000;
 
   constructor(
     private readonly models: ModelsService,
@@ -109,6 +134,15 @@ export class GatewayService {
     }
   }
 
+  /** The model a request would use now (for estimates), or null when none can serve it. */
+  async modelFor(model: string, plan: GatewayRequest['plan'], chars = 0): Promise<ModelInfo | null> {
+    try {
+      return (await this.models.resolve(model, plan, { chars }, { tried: [] })).model;
+    } catch {
+      return null;
+    }
+  }
+
   async *stream(input: GatewayRequest): AsyncGenerator<GatewayEvent> {
     const { req } = await this.scope(input);
     const chars = promptChars(req.messages);
@@ -138,6 +172,10 @@ export class GatewayService {
       let tokens = { inputTokens: 0, outputTokens: 0 };
       let charged = 0;
       let failure: unknown;
+      let finishReason = '';
+      let stalled = false;
+      let idle: ReturnType<typeof setTimeout> | undefined;
+      const idleMs = Math.min(req.idleMs ?? this.idleMs, this.idleMs);
 
       try {
         yield {
@@ -153,16 +191,40 @@ export class GatewayService {
           system: req.system,
           messages: req.messages,
           abortSignal: upstream.signal,
-          maxOutputTokens: req.maxOutputTokens,
+          maxOutputTokens: outputRoom(req.maxOutputTokens, model.provider),
           maxRetries: 1,
+          ...(req.effort && {
+            providerOptions: { openrouter: { reasoning: { effort: req.effort, exclude: true } } },
+          }),
         });
 
         let aborted = false;
-        for await (const part of result.fullStream) {
+        const seen: Record<string, number> = {};
+        // A provider that goes quiet mid-answer (a dropped connection that never closes) must not
+        // leave the person watching a spinner forever.
+        const parts = result.fullStream[Symbol.asyncIterator]();
+        type Step = Awaited<ReturnType<typeof parts.next>>;
+        const next = () =>
+          new Promise<Step>((resolve, reject) => {
+            clearTimeout(idle);
+            idle = setTimeout(() => {
+              stalled = true;
+              upstream.abort(new Error('The model went quiet'));
+              void parts.return?.();
+              reject(new Error('The model went quiet'));
+            }, idleMs);
+            parts.next().then(resolve, reject);
+          });
+        for (let step = await next(); !step.done; step = await next()) {
+          const part = step.value;
+          seen[part.type] = (seen[part.type] ?? 0) + 1;
+          if (part.type === 'finish') finishReason = String(part.finishReason);
           if (part.type === 'text-delta' && part.text) {
             produced = true;
             written += part.text;
             yield { type: 'text', delta: part.text };
+          } else if (part.type === 'reasoning-delta' && part.text) {
+            yield { type: 'thinking', delta: part.text };
           } else if (part.type === 'finish') {
             tokens = {
               inputTokens: part.totalUsage.inputTokens ?? 0,
@@ -175,9 +237,24 @@ export class GatewayService {
             throw part.error;
           }
         }
+        // A model that "finishes" without writing a word (e.g. its whole allowance went on hidden
+        // reasoning) has not answered: no charge, and Auto moves on to the next model.
+        if (finished && !aborted && !produced) {
+          this.logger.warn(
+            { model: model.key, parts: seen, finishReason, tokens, requestId: req.requestId },
+            'Model finished without any text',
+          );
+          throw new Error(
+            `The model finished without writing anything (${finishReason || 'no reason given'})`,
+          );
+        }
+        clearTimeout(idle);
         state = finished && !aborted ? 'ok' : 'stopped';
       } catch (err) {
-        if (upstream.signal.aborted) {
+        if (stalled) {
+          state = 'failed';
+          failure = new Error(`The model sent nothing for ${Math.round(idleMs / 1000)}s`);
+        } else if (upstream.signal.aborted) {
           state = 'stopped';
         } else {
           state = 'failed';
@@ -185,14 +262,22 @@ export class GatewayService {
         }
       } finally {
         // Runs on success, on failure, and when the caller stops reading (Stop, closed tab).
+        clearTimeout(idle);
         req.abortSignal?.removeEventListener('abort', onAbort);
         if (state === 'running') {
           state = 'stopped';
           upstream.abort();
         }
+        // Stopped before the provider reported usage: count what was written.
+        const used = tokens.outputTokens
+          ? tokens
+          : { inputTokens: Math.ceil(chars / 4), outputTokens: Math.ceil(written.length / 4) };
         charged = await this.finish(req, model, holdId, ref, {
-          actual:
-            state === 'ok'
+          actual: req.meter
+            ? state === 'ok' || (state === 'stopped' && produced)
+              ? req.meter.charge(model, used)
+              : 0
+            : state === 'ok'
               ? priceOf(req, model)
               : state === 'stopped' && produced
                 ? stopCharge(req, model, written)
@@ -218,7 +303,7 @@ export class GatewayService {
         this.logger.warn({ err: failure, model: model.key, requestId: req.requestId }, 'Model call failed');
         throw toGatewayError(failure);
       }
-      yield { type: 'finish', outcome: state, credits: charged, usage: tokens };
+      yield { type: 'finish', outcome: state, credits: charged, usage: tokens, finishReason };
       return;
     }
   }
@@ -265,8 +350,11 @@ export class GatewayService {
           messages: req.messages,
           output: Output.object({ schema: req.schema }),
           abortSignal: req.abortSignal,
-          maxOutputTokens: req.maxOutputTokens,
+          maxOutputTokens: outputRoom(req.maxOutputTokens, model.provider),
           maxRetries: 1,
+          ...(req.effort && {
+            providerOptions: { openrouter: { reasoning: { effort: req.effort, exclude: true } } },
+          }),
         });
         const tokens = {
           inputTokens: result.totalUsage.inputTokens ?? 0,
@@ -697,7 +785,8 @@ const MAX_AUTO_ATTEMPTS = 3;
 const holdKey = (key: string, attempt: number) =>
   attempt === 1 ? `ai:${key}` : `ai:${key}:fallback-${attempt}`;
 
-function priceOf(req: Pick<GatewayRequest, 'price' | 'extraCredits'>, model: ModelInfo): number {
+function priceOf(req: Pick<GatewayRequest, 'price' | 'extraCredits' | 'meter'>, model: ModelInfo): number {
+  if (req.meter) return Math.max(1, Math.ceil(req.meter.hold(model)));
   return (req.price?.credits ?? model.credits) + Math.max(0, Math.floor(req.extraCredits ?? 0));
 }
 
@@ -726,4 +815,14 @@ function toGatewayError(err: unknown): AppError {
     'The model didn’t answer. No credits were used; please try again.',
     503,
   );
+}
+
+/**
+ * How much a model may write in one answer. Claude, GPT and Gemini write up to 64,000 tokens; other
+ * models are kept to 24,000, which every provider accepts (a larger ask can be refused outright).
+ */
+export function outputRoom(asked: number | undefined, provider: string): number | undefined {
+  if (asked === undefined) return undefined;
+  const big = /^(?:anthropic|openai|google)$/i.test(provider.trim());
+  return Math.min(asked, big ? 64_000 : 24_000);
 }

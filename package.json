@@ -45,6 +45,7 @@
     "docx": "^9.8.1",
     "exceljs": "4.4.0",
     "express": "5.2.1",
+    "fflate": "^0.8.3",
     "helmet": "^8.3.0",
     "inngest": "4.21.1",
     "mammoth": "1.11.0",

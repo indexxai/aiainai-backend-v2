@@ -49,9 +49,35 @@ export interface LiveStep {
   action?: JackActionDto | null;
   /** What a finished step found (Jack's browser), in Markdown, shown under its card. */
   result?: string;
+  /** Pictures (image steps): shown right in the chat, with a place kept for each one still coming. */
+  images?: LiveImage[];
+  /** Image steps: the batch, for changing one of its pictures from the chat. */
+  imageId?: string;
+  /** Image steps: the shape, for the space kept while pictures are coming (e.g. "1:1"). */
+  ratio?: string;
+}
+
+/** One picture of an image step. `url` is set once it is ready. */
+export interface LiveImage {
+  index: number;
+  status: 'waiting' | 'done' | 'failed' | 'cancelled';
+  url: string | null;
+  thumbUrl: string | null;
+  width: number | null;
+  height: number | null;
 }
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+/** How many attached pictures an image step can use (the image models take up to 4). */
+export const MAX_CHAT_PICTURES = 4;
+
+/** A picture attached to the person's message. */
+export interface ChatPicture {
+  bytes: Buffer;
+  name: string;
+  /** What's in it (made when it was attached). */
+  text?: string;
+}
 const imageCount = (n: number) => (n >= 4 ? 4 : n >= 2 ? 2 : 1);
 
 /**
@@ -133,7 +159,17 @@ export class JackService {
     actor: JackActor,
     step: JackPlan['jackSteps'][number],
     model: string,
-    ctx: { chatId?: Types.ObjectId; projectId?: string } = {},
+    ctx: {
+      chatId?: Types.ObjectId;
+      projectId?: string;
+      /** A picture to change (from the chat) instead of making new ones. */
+      changeImage?: { id: string; index: number };
+      /**
+       * Pictures attached to the person's message, for an image step to use (up to 4): their
+       * bytes, and what's in them (for a plan whose image models can't take pictures).
+       */
+      pictures?: () => Promise<ChatPicture[]>;
+    } = {},
   ): Promise<{ step: JackStep; read?: string }> {
     const base = { tool: step.tool, title: step.title.trim().slice(0, 120) };
     try {
@@ -186,7 +222,13 @@ export class JackService {
       }
       if (step.tool === 'doc')
         return { step: { ...base, ...(await this.startDoc(actor, step, model, ctx.projectId)) } };
-      if (step.tool === 'image') return { step: { ...base, ...(await this.startImages(actor, step)) } };
+      if (step.tool === 'image')
+        return {
+          step: {
+            ...base,
+            ...(await this.startImages(actor, step, ctx.changeImage, (await ctx.pictures?.()) ?? [])),
+          },
+        };
       if (step.tool === 'calendar') {
         const events = await this.connections!.events(actor.workspaceId);
         return {
@@ -374,8 +416,74 @@ export class JackService {
     return { status: 'started' as const, detail: 'Writing in AI Docs', ref: { id: doc.id } };
   }
 
-  private async startImages(actor: JackActor, step: JackPlan['jackSteps'][number]) {
+  private async startImages(
+    actor: JackActor,
+    step: JackPlan['jackSteps'][number],
+    change?: { id: string; index: number },
+    pictures: ChatPicture[] = [],
+  ) {
+    const used = pictures.slice(0, MAX_CHAT_PICTURES);
+    // The detail says which of the person's pictures were used; the live step reads it back.
+    const using =
+      used.length === 0
+        ? ''
+        : ` · using ${used.length < pictures.length ? `the first ${used.length} of your ${pictures.length} pictures` : used.length === 1 ? 'your picture' : `your ${used.length} pictures`}`;
+    if (change) {
+      const gen = await this.images.change(actor, change.id, change.index, {
+        prompt: step.brief,
+        madeBy: 'jack',
+        pictures: used.slice(0, MAX_CHAT_PICTURES - 1),
+      });
+      return {
+        status: 'started' as const,
+        detail: `Changing the picture${used.length ? ` · using ${used.length === 1 ? 'your picture' : `your ${Math.min(used.length, MAX_CHAT_PICTURES - 1)} pictures`}` : ''}`,
+        ref: { id: gen.id },
+      };
+    }
     const count = imageCount(step.count);
+    if (used.length) {
+      if (await this.images.takesPictures(actor.plan)) {
+        // A picture the image model can't read (damaged) is left out.
+        const refs = (
+          await Promise.all(
+            used.map((p) => this.images.referenceFromPicture(actor, p.bytes, p.name).catch(() => null)),
+          )
+        ).filter((r) => r !== null);
+        if (!refs.length)
+          return {
+            status: 'failed' as const,
+            detail: 'Your pictures couldn’t be read. Nothing was charged. Try attaching them as JPG or PNG.',
+          };
+        const gen = await this.images.create(actor, {
+          prompt: step.brief,
+          ratio: '1:1',
+          count,
+          madeBy: 'jack',
+          references: refs.map((r) => ({ id: r.id, use: 'subject' as const })),
+          fromChat: true,
+        });
+        return {
+          status: 'started' as const,
+          detail: `Making ${plural(count, 'image')}${using}`,
+          ref: { id: gen.id },
+        };
+      }
+      // This plan's image models can't take pictures: describe them in the words instead.
+      const described = used
+        .map((p, i) => `Picture ${i + 1}${p.text ? `: ${p.text.trim().slice(0, 400)}` : ''}`)
+        .join('\n');
+      const gen = await this.images.create(actor, {
+        prompt: `${step.brief.trim()}\nThe person's pictures, described:\n${described}`.slice(0, 2000),
+        ratio: '1:1',
+        count,
+        madeBy: 'jack',
+      });
+      return {
+        status: 'started' as const,
+        detail: `Making ${plural(count, 'image')} · from a description of your ${used.length === 1 ? 'picture' : 'pictures'}`,
+        ref: { id: gen.id },
+      };
+    }
     const gen = await this.images.create(actor, {
       prompt: step.brief,
       ratio: '1:1',
@@ -383,6 +491,32 @@ export class JackService {
       madeBy: 'jack',
     });
     return { status: 'started' as const, detail: `Making ${plural(count, 'image')}`, ref: { id: gen.id } };
+  }
+
+  /** Whether this picture is ready to be changed (made, not deleted). */
+  async pictureReady(workspaceId: Types.ObjectId, pic: { id: string; index: number }): Promise<boolean> {
+    if (!Types.ObjectId.isValid(pic.id)) return false;
+    const g = await this.imageRecords
+      .findOne(scoped<ImageGeneration>(workspaceId, { _id: new Types.ObjectId(pic.id) }), {
+        images: 1,
+        deletedAt: 1,
+      })
+      .lean<Pick<ImageGeneration, 'images' | 'deletedAt'>>();
+    return !!g && !g.deletedAt && g.images?.[pic.index]?.status === 'done';
+  }
+
+  /** The first finished picture of a batch (still there), or null. */
+  async firstPicture(workspaceId: Types.ObjectId, id: string): Promise<number | null> {
+    if (!Types.ObjectId.isValid(id)) return null;
+    const g = await this.imageRecords
+      .findOne(scoped<ImageGeneration>(workspaceId, { _id: new Types.ObjectId(id) }), {
+        images: 1,
+        deletedAt: 1,
+      })
+      .lean<Pick<ImageGeneration, 'images' | 'deletedAt'>>();
+    if (!g || g.deletedAt) return null;
+    const i = (g.images ?? []).findIndex((x) => x.status === 'done');
+    return i < 0 ? null : i;
   }
 
   /** The steps with their live state (a document still writing, images ready, an action waiting for you). */
@@ -486,33 +620,70 @@ export class JackService {
     }
 
     if (s.tool === 'image') {
-      const href = `/image/${s.ref.id}`;
+      const id = s.ref.id;
+      const href = `/image/${id}`;
       const g = await this.imageRecords
-        .findOne(scoped<ImageGeneration>(workspaceId, { _id: new Types.ObjectId(s.ref.id) }), {
+        .findOne(scoped<ImageGeneration>(workspaceId, { _id: new Types.ObjectId(id) }), {
           status: 1,
           count: 1,
           images: 1,
+          ratio: 1,
+          deletedAt: 1,
         })
-        .lean<Pick<ImageGeneration, 'status' | 'count' | 'images'>>();
-      if (!g) return { ...base, status: 'failed', detail: 'The images were deleted', href: null };
-      const ready = (g.images ?? []).filter((i) => i.status === 'done').length;
+        .lean<Pick<ImageGeneration, 'status' | 'count' | 'images' | 'ratio' | 'deletedAt'>>();
+      if (!g || g.deletedAt)
+        return { ...base, status: 'failed', detail: 'These pictures were deleted', href: null };
+      const images: LiveImage[] = (g.images ?? []).map((img, index) => ({
+        index,
+        status: img.status === 'done' ? 'done' : img.status === 'waiting' ? 'waiting' : img.status,
+        url: img.status === 'done' ? `/api/images/${id}/files/${index}` : null,
+        thumbUrl: img.status === 'done' ? `/api/images/${id}/files/${index}?variant=thumb` : null,
+        width: img.width ?? null,
+        height: img.height ?? null,
+      }));
+      const pics = { images, imageId: id, ratio: g.ratio };
+      const ready = images.filter((i) => i.status === 'done').length;
+      const changing = /^Changing/.test(s.detail);
+      // "· using your 3 pictures" (the person's attached pictures), kept while running and when done.
+      const using = / · (using .+|from a description of your .+)$/.exec(s.detail)?.[0] ?? '';
       if (g.status === 'generating')
-        return { ...base, status: 'running', detail: `Making ${plural(g.count, 'image')} in AI Image`, href };
+        return {
+          ...base,
+          ...pics,
+          status: 'running',
+          detail: (changing ? 'Changing the picture…' : `Making ${plural(g.count, 'picture')}…`) + using,
+          href,
+        };
       if (g.status === 'done' || (g.status === 'partial' && ready))
         return {
           ...base,
+          ...pics,
           status: 'done',
-          detail: `${plural(ready || g.count, 'image')} ready in AI Image`,
+          detail:
+            (g.status === 'partial'
+              ? `${plural(ready, 'picture')} ready · ${plural(g.count - ready, 'picture')} didn’t come out (not charged)`
+              : changing
+                ? 'Changed · the earlier picture is kept'
+                : `${plural(ready, 'picture')} ready`) + using,
           href,
         };
       if (g.status === 'blocked')
         return {
           ...base,
+          ...pics,
+          images: [],
           status: 'failed',
-          detail: 'The image model refused this prompt. Nothing was charged.',
-          href,
+          detail: 'The image model refused this request. Nothing was charged. Try describing it differently.',
+          href: null,
         };
-      return { ...base, status: 'failed', detail: 'The images didn’t come out. Nothing was charged.', href };
+      return {
+        ...base,
+        ...pics,
+        images: [],
+        status: 'failed',
+        detail: 'The pictures didn’t come out. Nothing was charged. Ask again to try once more.',
+        href: null,
+      };
     }
 
     // Steps from tools that no longer exist (e.g. AI Crews in older chats): show what was saved.

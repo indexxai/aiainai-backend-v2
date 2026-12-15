@@ -42,8 +42,11 @@ import {
   ImprovePromptDto,
   ReferenceDto,
 } from './images.dto.js';
-import { ImagesService, MAX_REFERENCE_BYTES, type Actor } from './images.service.js';
+import { ImagesService, MAX_REFERENCE_BYTES, MAX_REFERENCES, type Actor } from './images.service.js';
 
+const referenceInput = z
+  .object({ id: z.string().regex(/^[a-f0-9]{24}$/), use: z.enum(REFERENCE_USES) })
+  .strict();
 const createInput = z
   .object({
     prompt: z.string().trim().min(3, 'Describe the image').max(1000),
@@ -53,10 +56,8 @@ const createInput = z
     hd: z.boolean().optional(),
     style: z.enum(IMAGE_STYLES).optional(),
     negative: z.string().max(300).optional(),
-    reference: z
-      .object({ id: z.string().regex(/^[a-f0-9]{24}$/), use: z.enum(REFERENCE_USES) })
-      .strict()
-      .optional(),
+    reference: referenceInput.optional(),
+    references: z.array(referenceInput).min(1).max(MAX_REFERENCES).optional(),
   })
   .strict();
 const indexInput = z.object({ index: z.number().int().min(0).max(3) }).strict();

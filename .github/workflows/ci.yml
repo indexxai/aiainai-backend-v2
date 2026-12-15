@@ -18,6 +18,8 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: PDF tools (reading PDFs is tested)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
       - run: pnpm format:check
       - run: pnpm lint
       - run: pnpm typecheck

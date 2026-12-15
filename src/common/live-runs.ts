@@ -36,4 +36,5 @@ export const liveRuns = new LiveRuns();
 export const runKey = {
   chat: (chatId: string) => `chat:${chatId}`,
   doc: (docId: string) => `doc:${docId}`,
+  app: (appId: string) => `app:${appId}`,
 };

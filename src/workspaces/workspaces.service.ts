@@ -84,7 +84,7 @@ export class WorkspacesService {
    * credits are always right when someone uses the app; every step is idempotent, so two
    * requests at the same moment can't grant twice.
    *
-   * Paid months (one-time payments) end at `proUntil`; after that the plan goes back to Free.
+   * Paid months or years (one payment each) end at `proUntil`; after that the plan goes back to Free.
    */
   async renewIfDue(ws: WorkspaceDocument, now = new Date()): Promise<WorkspaceDocument> {
     if (ws.periodEnd > now) return ws;
@@ -110,7 +110,15 @@ export class WorkspacesService {
     }
     const updated = await this.workspaces.findOneAndUpdate(
       { _id: ws._id, periodEnd: ws.periodEnd },
-      { $set: { plan, periodStart: next.start, periodEnd: next.end } },
+      {
+        $set: {
+          plan,
+          periodStart: next.start,
+          periodEnd: next.end,
+          // What they had paid for ran out: remembered for the "Your plan ended" reminder.
+          ...(plan === 'free' && ws.plan !== 'free' ? { planEndedAt: next.start, lastPlan: ws.plan } : {}),
+        },
+      },
       { new: true },
     );
     if (updated && plan !== ws.plan)

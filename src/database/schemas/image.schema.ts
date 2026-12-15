@@ -46,6 +46,13 @@ export class ImageGeneration {
     _id: false,
   })
   reference?: { key: string; name: string; use: (typeof REFERENCE_USES)[number] } | null;
+  /** Every reference image (up to 4), in the order they were sent; `reference` is the first. */
+  @Prop({
+    type: [{ key: String, name: String, use: { type: String, enum: REFERENCE_USES } }],
+    default: undefined,
+    _id: false,
+  })
+  references?: { key: string; name: string; use: (typeof REFERENCE_USES)[number] }[];
   @Prop({
     type: [
       {

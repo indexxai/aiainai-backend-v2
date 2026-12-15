@@ -15,6 +15,7 @@ import { MeModule } from './me/me.module.js';
 import { BillingModule } from './billing/billing.module.js';
 import { ImagesModule } from './images/images.module.js';
 import { StorageModule } from './storage/storage.module.js';
+import { AppsModule } from './apps/apps.module.js';
 import { DocsModule } from './docs/docs.module.js';
 import { ChatsModule } from './chats/chats.module.js';
 import { GatewayModule } from './gateway/gateway.module.js';
@@ -51,6 +52,7 @@ import { ProjectsModule } from './projects/projects.module.js';
     GatewayModule,
     ChatsModule,
     BillingModule,
+    AppsModule,
     DocsModule,
     StorageModule,
     ImagesModule,

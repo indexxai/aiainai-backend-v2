@@ -31,9 +31,15 @@ export class UserProfile {
    * Unique when set, so one indexx account maps to one aiainai account.
    */
   @Prop({ type: String }) indexxAccountId?: string;
+  /** The person's name in the addresses of the sites they put online: jackai.si/<handle>/<project>. */
+  @Prop({ type: String }) handle?: string;
   @Prop({ type: Date, default: null }) deletedAt?: Date | null;
 }
 
 export type UserProfileDocument = HydratedDocument<UserProfile>;
 export const UserProfileSchema = SchemaFactory.createForClass(UserProfile);
 UserProfileSchema.index({ indexxAccountId: 1 }, { unique: true, sparse: true });
+UserProfileSchema.index(
+  { handle: 1 },
+  { unique: true, partialFilterExpression: { handle: { $type: 'string' } } },
+);
