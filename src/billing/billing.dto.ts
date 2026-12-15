@@ -85,6 +85,11 @@ export class BillingSummaryDto {
   offers!: PlanOfferDto[];
   @ApiProperty({ enum: ['live', 'sample', 'off'], description: 'Stripe, the local stand-in, or off' })
   payments!: 'live' | 'sample' | 'off';
+  @ApiProperty({
+    enum: ['indexx_pay', 'stripe'],
+    description: 'Who takes the payment: indexx Pay where its key is set, otherwise Stripe',
+  })
+  checkoutProvider!: 'indexx_pay' | 'stripe';
 }
 
 export class HistoryItemDto {

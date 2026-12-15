@@ -9,6 +9,7 @@ import { ModelsService } from '../models/models.service.js';
 import { PLAN_LIMITS } from '../plans/plans.config.js';
 import type { BillingSummaryDto, HistoryDto, HistoryItemDto } from './billing.dto.js';
 import { CHECKOUT, type Checkout } from './checkout.js';
+import { IndexxPayCheckout } from './indexxPayCheckout.js';
 import { planOffers } from './payments.logic.js';
 
 export const TOOL_LABELS: Record<string, string> = {
@@ -102,6 +103,8 @@ export class BillingService {
         until: q.until.toISOString(),
       })),
       payments: this.checkout.mode,
+      // Who takes the money, so the billing screens name the right one.
+      checkoutProvider: this.checkout instanceof IndexxPayCheckout ? 'indexx_pay' : 'stripe',
       credits: { ...bal, monthly: limits.monthlyCredits },
       // Files arrive in a later milestone; nothing is stored yet.
       storage: { usedBytes: 0, limitBytes: limits.storageBytes },

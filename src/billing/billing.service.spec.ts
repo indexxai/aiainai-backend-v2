@@ -7,9 +7,10 @@ import { FakeCredits } from '../testing/fake-credits.js';
 import { modelsService, seedRows } from '../testing/fake-models.js';
 import { MemoryModel } from '../testing/memory-model.js';
 import { BillingService } from './billing.service.js';
-import { SampleCheckout } from './checkout.js';
+import { SampleCheckout, type Checkout } from './checkout.js';
+import { IndexxPayCheckout } from './indexxPayCheckout.js';
 
-async function setup() {
+async function setup(checkout: Checkout = new SampleCheckout()) {
   const usage = new MemoryModel('UsageEvent', UsageEventSchema);
   const ledger = new MemoryModel('CreditEntry', CreditEntrySchema);
   const credits = new FakeCredits(0, ledger);
@@ -18,7 +19,7 @@ async function setup() {
     modelsService(seedRows(), {}),
     usage as unknown as Model<UsageEvent>,
     ledger as unknown as Model<CreditEntry>,
-    new SampleCheckout(),
+    checkout,
   );
   const ws = {
     _id: new Types.ObjectId(),
@@ -58,6 +59,12 @@ describe('BillingService', () => {
     expect(s.usedThisPeriod).toBe(9);
     expect(s.plan).toMatchObject({ key: 'free', label: 'Jack Free', monthlyCredits: 100 });
     expect(s.storage.limitBytes).toBeGreaterThan(0);
+    expect(s.checkoutProvider).toBe('stripe');
+  });
+
+  it('says indexx Pay takes the payment when its checkout is in use', async () => {
+    const { svc, ws } = await setup(new IndexxPayCheckout('ipk_test', 'whsec_test', 'https://pay.example'));
+    expect((await svc.summary(ws)).checkoutProvider).toBe('indexx_pay');
   });
 
   it('lists usage and credits added, newest first, with plain statuses', async () => {
