@@ -2,10 +2,10 @@ import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import { getModelToken } from '@nestjs/mongoose';
 import type { Model } from 'mongoose';
-import { planAfterPayment } from './billing/payments.logic.js';
+import { quotePlan } from './billing/payments.logic.js';
 import { CreditsService } from './credits/credits.service.js';
 import { Workspace } from './database/schemas/workspace.schema.js';
-import { PLAN_LIMITS } from './plans/plans.config.js';
+import { PLAN_LIMITS, monthsAfter } from './plans/plans.config.js';
 import { WorkerModule } from './worker.module.js';
 
 /**
@@ -27,25 +27,33 @@ const ws = await workspaces
   .lean();
 if (!ws) throw new Error(`No Personal workspace for ${email}`);
 
-const key = `manual:${ws._id.toHexString()}:${new Date().toISOString()}`;
-const change = planAfterPayment(ws, new Date());
-console.log({ userId: String(user._id), workspaceId: ws._id.toHexString(), current: ws.plan, change });
+const now = new Date();
+const key = `manual:${ws._id.toHexString()}:${now.toISOString()}`;
+// Same rules as a paid month (billing/payments.service applyPlan): on Free or after a plan
+// ended, a new month starts today with its credits; on Personal, one more month is added
+// after the one already paid for. A plan given by hand, or Plus, is left alone.
+const quote = quotePlan(ws, 'pro', 'month', now);
+if (!quote || quote.kind === 'upgrade')
+  throw new Error(`Can't add a month of Jack Personal: the account is on ${ws.plan}${ws.proUntil ? '' : ' (given by hand, no end date)'}.`);
+const start = quote.kind === 'buy';
+const set = start
+  ? { plan: 'pro', proUntil: quote.until, planInterval: 'month', planBoughtAt: now, planAnchor: now, periodStart: now, periodEnd: monthsAfter(now, 1) }
+  : { proUntil: quote.until, planInterval: 'month' };
+console.log({ userId: String(user._id), workspaceId: ws._id.toHexString(), current: ws.plan, paidUntil: ws.proUntil, action: start ? 'start' : 'extend', set });
 
 if (apply) {
+  const marker = `${key}|plan`;
   const res = await workspaces.updateOne(
-    { _id: ws._id, plan: ws.plan, periodEnd: ws.periodEnd },
-    { $set: change.set, $push: { appliedPayments: `${key}|${change.mode}` } },
+    { _id: ws._id, plan: ws.plan, proUntil: ws.proUntil ?? null, appliedPayments: { $ne: marker } },
+    { $set: set, $push: { appliedPayments: marker } },
   );
   if (!res.matchedCount) throw new Error('Workspace changed while updating; run again.');
-  if (change.mode === 'upgrade') {
-    await workspaces.updateMany(
-      { parentWorkspaceId: ws._id },
-      { $set: { plan: 'pro', periodStart: change.set.periodStart, periodEnd: change.set.periodEnd } },
-    );
+  if (start) {
+    await workspaces.updateMany({ parentWorkspaceId: ws._id }, { $set: { plan: 'pro' } });
     await credits.expirePlanCredits({
       workspaceId: ws._id,
-      key: `upgrade:${key}`,
-      reason: 'Free plan credits replaced by Jack Personal',
+      key: `expire:start:${key}`,
+      reason: `Last month’s unused credits ended: ${PLAN_LIMITS.pro.label} started`,
     });
     await credits.grant({
       workspaceId: ws._id,
@@ -59,5 +67,6 @@ if (apply) {
 } else {
   console.log('Dry run. Add --apply to make the change.');
 }
+
 await ctx.close();
 process.exit(0);
