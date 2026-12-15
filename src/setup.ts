@@ -53,6 +53,7 @@ export function configureApp(
   // Stripe signs the exact bytes it sends, so its webhook gets the raw body (the JSON parser
   // then skips it).
   app.use('/api/billing/stripe/webhook', raw({ type: 'application/json', limit: '1mb' }));
+  app.use('/api/billing/indexx-pay/webhook', raw({ type: 'application/json', limit: '1mb' }));
   app.useBodyParser('json', { limit: '6mb' });
   app.enableShutdownHooks();
 }

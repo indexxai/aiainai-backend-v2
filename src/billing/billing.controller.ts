@@ -39,6 +39,7 @@ import {
   PaymentsDto,
 } from './billing.dto.js';
 import { CHECKOUT, SampleCheckout, type Checkout } from './checkout.js';
+import { IndexxPaySignatureError } from './indexxPayCheckout.js';
 import { PACK_IDS } from './payments.logic.js';
 import { PaymentsService } from './payments.service.js';
 import { BillingService } from './billing.service.js';
@@ -63,7 +64,7 @@ const checkoutBody = z.discriminatedUnion('kind', [
 ]);
 const simulateEvent = z.enum(['refund', 'dispute-open', 'dispute-won', 'dispute-lost', 'fail']);
 const sampleAction = z.enum(['pay', 'decline', 'cancel']);
-const sessionId = z.string().regex(/^(cs_(test|live)_|sample_)[A-Za-z0-9_]{4,200}$/);
+const sessionId = z.string().regex(/^(cs_(test|live)_|sample_|ipgw_)[A-Za-z0-9_]{4,200}$/);
 
 @ApiTags('billing')
 @ApiUnauthorizedResponse({ type: ApiErrorResponse })
@@ -184,6 +185,31 @@ export class BillingController {
       await this.payments.webhook(req.body, signature);
     } catch (err) {
       if ((err as { type?: string }).type === 'StripeSignatureVerificationError')
+        throw new AppError('bad_request', 'Webhook signature does not match.', HttpStatus.BAD_REQUEST);
+      throw err;
+    }
+    return { received: true };
+  }
+
+  /** indexx Pay calls this; its signature proves it. Needs the raw body (see setup.ts). */
+  @Public()
+  @Post('indexx-pay/webhook')
+  @HttpCode(HttpStatus.OK)
+  @ApiExcludeEndpoint()
+  async indexxPayWebhook(
+    @Req() req: Request,
+    @Headers('indexxpay-signature') signature?: string,
+  ): Promise<{ received: true }> {
+    if (!signature || !Buffer.isBuffer(req.body))
+      throw new AppError('bad_request', 'Not an indexx Pay webhook.', HttpStatus.BAD_REQUEST);
+    try {
+      await this.payments.webhook(req.body, signature);
+    } catch (err) {
+      // A Stripe error here means Stripe takes the payments, not indexx Pay.
+      if (
+        err instanceof IndexxPaySignatureError ||
+        (err as { type?: string }).type === 'StripeSignatureVerificationError'
+      )
         throw new AppError('bad_request', 'Webhook signature does not match.', HttpStatus.BAD_REQUEST);
       throw err;
     }
