@@ -83,6 +83,13 @@ export const envSchema = z.object({
    * from the webhook endpoint for /api/billing/stripe/webhook. Without a key, a sample checkout
    * that always succeeds is used outside production and payments are off in production.
    */
+  /**
+   * Background jobs (Inngest cloud). The Inngest library reads these from process.env, and the
+   * config loader only copies keys listed here into process.env: without them here the worker
+   * answers "no signing key found" and events are never sent.
+   */
+  INNGEST_EVENT_KEY: optionalSecret,
+  INNGEST_SIGNING_KEY: optionalSecret,
   STRIPE_SECRET_KEY: optionalSecret,
   STRIPE_WEBHOOK_SECRET: optionalSecret,
   /**
