@@ -37,6 +37,7 @@ import {
   CheckoutStartDto,
   HistoryDto,
   PaymentsDto,
+  SubscriptionStartDto,
 } from './billing.dto.js';
 import { CHECKOUT, SampleCheckout, type Checkout } from './checkout.js';
 import { IndexxPaySignatureError } from './indexxPayCheckout.js';
@@ -45,6 +46,7 @@ import { PaymentsService } from './payments.service.js';
 import { BillingService } from './billing.service.js';
 
 const historyQuery = z.object({ cursor: z.string().max(40).optional() });
+const subscriptionBody = z.object({ plan: z.enum(['pro', 'plus']), interval: z.enum(['month', 'year']) });
 /** Where to come back to after paying: a project in Websites & apps. */
 const returnTo = z.string().regex(/^\/apps\/[a-f0-9]{24}$/);
 const checkoutBody = z.discriminatedUnion('kind', [
@@ -119,6 +121,23 @@ export class BillingController {
       this.config.get('APP_URL', { infer: true }),
       { fresh, returnTo },
     );
+  }
+
+  @Post('subscription')
+  @ApiOperation({ summary: 'Start a plan that renews automatically (indexx Pay); returns its sign-up page' })
+  @ApiOkResponse({ type: SubscriptionStartDto })
+  async subscribe(@CurrentUser() user: SessionUser, @Body() raw: unknown): Promise<SubscriptionStartDto> {
+    const body = parseInput(subscriptionBody, raw);
+    const ws = await this.workspaces.ensureForUser(user);
+    return this.payments.subscribe(ws, user, body, this.config.get('APP_URL', { infer: true }));
+  }
+
+  @Post('subscription/manage')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'indexx Pay’s page to manage the plan that renews (cancel, change, card)' })
+  @ApiOkResponse({ type: SubscriptionStartDto })
+  async manageSubscription(@CurrentUser() user: SessionUser): Promise<SubscriptionStartDto> {
+    return { url: await this.payments.manageUrl(await this.workspaces.ensureForUser(user)) };
   }
 
   @Post('checkout/:id/confirm')

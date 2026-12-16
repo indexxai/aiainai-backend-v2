@@ -49,7 +49,13 @@ export type CheckoutEvent =
   | { type: 'refunded'; refund: RefundEvent }
   | { type: 'dispute'; dispute: DisputeEvent }
   /** indexx Pay: a plan that renews changed (see IndexxPayCheckout). */
-  | { type: 'subscription'; name: SubscriptionEventName; subscription: GatewaySubscription; order: SubscriptionOrder | null; previousPlanKey: string | null }
+  | {
+      type: 'subscription';
+      name: SubscriptionEventName;
+      subscription: GatewaySubscription;
+      order: SubscriptionOrder | null;
+      previousPlanKey: string | null;
+    }
   | { type: 'ignored' };
 
 export type SubscriptionEventName =

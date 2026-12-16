@@ -80,3 +80,48 @@ describe('BillingService', () => {
     expect(h.nextCursor).toBeNull();
   });
 });
+
+describe('BillingService: plans that renew', () => {
+  const gw = () =>
+    new IndexxPayCheckout(
+      'ipk',
+      'whsec',
+      'https://test.api.v1.indexx.ai',
+      (async () => new Response('{}')) as unknown as typeof fetch,
+    );
+
+  it('offers subscriptions only when indexx Pay takes the payments', async () => {
+    expect((await (await setup()).svc.summary((await setup()).ws)).subscriptions).toBe(false);
+    const { svc, ws } = await setup(gw());
+    expect((await svc.summary(ws)).subscriptions).toBe(true);
+  });
+
+  it('shows the live subscription: renews on, ends on, or payment due', async () => {
+    const { svc, ws } = await setup(gw());
+    const end = new Date('2027-01-16T09:00:00Z');
+    const base = {
+      id: 'ipsub_a',
+      planKey: 'plus-year',
+      provider: 'stripe',
+      currentPeriodEnd: end,
+      pastDueSince: null,
+    };
+    const show = async (s: Record<string, unknown>) =>
+      (await svc.summary({ ...ws, subscription: { ...base, ...s } } as never)).subscription;
+    expect(await show({ status: 'active', cancelAtPeriodEnd: false })).toEqual({
+      status: 'active',
+      plan: 'plus',
+      interval: 'year',
+      renewsOn: end.toISOString(),
+      endsOn: null,
+      paymentDue: false,
+    });
+    expect(await show({ status: 'cancelled', cancelAtPeriodEnd: true })).toMatchObject({
+      renewsOn: null,
+      endsOn: end.toISOString(),
+    });
+    expect(await show({ status: 'past_due', cancelAtPeriodEnd: false })).toMatchObject({ paymentDue: true });
+    expect(await show({ status: 'incomplete', cancelAtPeriodEnd: false })).toBeNull();
+    expect(await show({ status: 'ended', cancelAtPeriodEnd: false })).toBeNull();
+  });
+});

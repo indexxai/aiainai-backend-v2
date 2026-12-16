@@ -19,7 +19,7 @@ import {
   type DisputeEvent,
   type RefundEvent,
 } from './checkout.js';
-import { planFromKey } from './indexxPayCheckout.js';
+import { IndexxPayCheckout, IndexxPayError, planFromKey, planKeyFor } from './indexxPayCheckout.js';
 import {
   PLAN_PRICES,
   TERM_MONTHS,
@@ -401,6 +401,86 @@ export class PaymentsService implements OnApplicationBootstrap {
   }
 
   /**
+   * Start a plan that renews (indexx Pay only). Paid up on prepaid: the first charge waits until
+   * the paid days end, so nobody pays twice for the same days. One live subscription at a time.
+   */
+  async subscribe(
+    ws: WorkspaceDocument,
+    user: { id: string; email: string },
+    body: { plan: PaidPlan; interval: PlanInterval },
+    appUrl: string,
+  ): Promise<{ url: string }> {
+    if (!(this.checkout instanceof IndexxPayCheckout))
+      throw new AppError('bad_request', 'Plans that renew are not available here.', HttpStatus.BAD_REQUEST);
+    const live = ws.subscription && ['active', 'past_due', 'cancelled'].includes(ws.subscription.status);
+    if (live)
+      throw new AppError(
+        'conflict',
+        'You already have a plan that renews. Manage it instead.',
+        HttpStatus.CONFLICT,
+        { reason: 'already_subscribed' },
+      );
+    const now = new Date();
+    if (isPaidUp(ws, now) && !ws.proUntil)
+      throw new AppError(
+        'conflict',
+        'Your plan doesn’t end, so there is nothing to renew.',
+        HttpStatus.CONFLICT,
+      );
+    await this.checkout.ensurePlans();
+    const planKey = planKeyFor(body.plan, body.interval);
+    const base = `${appUrl.replace(/\/+$/, '')}/settings/billing/plans`;
+    let out: { id: string; url: string };
+    try {
+      out = await this.checkout.subscribe({
+        planKey,
+        customerRef: String(ws._id),
+        email: user.email,
+        successUrl: `${base}?subscribed=1`,
+        cancelUrl: base,
+        ...(isPaidUp(ws, now) && ws.proUntil ? { startAt: new Date(ws.proUntil) } : {}),
+      });
+    } catch (err) {
+      if (err instanceof IndexxPayError && err.httpStatus === 409)
+        throw new AppError(
+          'conflict',
+          'You already have a plan that renews. Manage it instead.',
+          HttpStatus.CONFLICT,
+          { reason: 'already_subscribed' },
+        );
+      throw err;
+    }
+    await this.workspaces.updateOne(
+      { _id: ws._id },
+      {
+        $set: {
+          subscription: {
+            id: out.id,
+            status: 'incomplete',
+            planKey,
+            cancelAtPeriodEnd: false,
+            currentPeriodEnd: null,
+            pastDueSince: null,
+            provider: null,
+          },
+        },
+      },
+    );
+    return { url: out.url };
+  }
+
+  /** indexx Pay's manage page for the workspace's plan that renews. */
+  async manageUrl(ws: WorkspaceDocument): Promise<string> {
+    if (
+      !(this.checkout instanceof IndexxPayCheckout) ||
+      !ws.subscription ||
+      ws.subscription.status === 'incomplete'
+    )
+      throw new AppError('not_found', 'You have no plan that renews.', HttpStatus.NOT_FOUND);
+    return this.checkout.manageUrl(ws.subscription.id);
+  }
+
+  /**
    * A plan that renews through indexx Pay changed. Charges apply like a prepaid term (paid up to
    * indexx Pay's period end); the rest moves access. Only the workspace's current subscription
    * counts: a message about an old or replaced sign-up changes nothing.
@@ -410,7 +490,10 @@ export class PaymentsService implements OnApplicationBootstrap {
     const ref = s.merchantCustomerRef;
     const target = planFromKey(s.planKey);
     if (!Types.ObjectId.isValid(ref) || !target) {
-      this.logger.warn({ subscriptionId: s.subscriptionId, ref, planKey: s.planKey }, 'Plan message without our details');
+      this.logger.warn(
+        { subscriptionId: s.subscriptionId, ref, planKey: s.planKey },
+        'Plan message without our details',
+      );
       return;
     }
     const wsId = new Types.ObjectId(ref);
@@ -422,7 +505,10 @@ export class PaymentsService implements OnApplicationBootstrap {
       stored.id === s.subscriptionId ||
       (ev.name === 'subscription.activated' && ['ended', 'incomplete'].includes(stored.status));
     if (!isCurrent) {
-      this.logger.warn({ subscriptionId: s.subscriptionId, current: stored?.id }, 'Plan message for another subscription; ignored');
+      this.logger.warn(
+        { subscriptionId: s.subscriptionId, current: stored?.id },
+        'Plan message for another subscription; ignored',
+      );
       return;
     }
     const periodEnd = s.currentPeriodEnd ? new Date(s.currentPeriodEnd) : null;
@@ -670,10 +756,10 @@ export class PaymentsService implements OnApplicationBootstrap {
           action !== 'upgrade' && untilOverride
             ? untilOverride
             : action === 'start'
-            ? monthsAfter(now, months)
-            : action === 'extend'
-              ? monthsAfter(ws.proUntil!, months)
-              : ws.proUntil!;
+              ? monthsAfter(now, months)
+              : action === 'extend'
+                ? monthsAfter(ws.proUntil!, months)
+                : ws.proUntil!;
         // Recorded first, so a retry after a crash knows what this payment did.
         await this.payments.updateOne(
           { sessionId: session.id },
