@@ -37,6 +37,7 @@ import {
   CheckoutStartDto,
   HistoryDto,
   PaymentsDto,
+  SubscriptionRequestDto,
   SubscriptionStartDto,
 } from './billing.dto.js';
 import { CHECKOUT, SampleCheckout, type Checkout } from './checkout.js';
@@ -125,6 +126,7 @@ export class BillingController {
 
   @Post('subscription')
   @ApiOperation({ summary: 'Start a plan that renews automatically (indexx Pay); returns its sign-up page' })
+  @ApiBody({ type: SubscriptionRequestDto })
   @ApiOkResponse({ type: SubscriptionStartDto })
   async subscribe(@CurrentUser() user: SessionUser, @Body() raw: unknown): Promise<SubscriptionStartDto> {
     const body = parseInput(subscriptionBody, raw);
