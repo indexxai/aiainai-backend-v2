@@ -29,6 +29,10 @@ export interface WorkspaceSubscription {
   currentPeriodEnd: Date | null;
   pastDueSince: Date | null;
   provider: string | null;
+  /** When indexx Pay sent the message this came from (older messages don't overwrite it). */
+  eventAt?: Date | null;
+  /** When Jack started the sign-up. */
+  startedAt?: Date | null;
 }
 
 /**

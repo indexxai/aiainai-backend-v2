@@ -85,7 +85,13 @@ export class BillingController {
   @ApiOperation({ summary: 'Plan, credits, storage and credits used by each tool this period' })
   @ApiOkResponse({ type: BillingSummaryDto })
   async summary(@CurrentUser() user: SessionUser): Promise<BillingSummaryDto> {
-    return this.billing.summary(await this.workspaces.ensureForUser(user));
+    const ws = await this.workspaces.ensureForUser(user);
+    if (ws.subscription?.status === 'incomplete') {
+      // A sign-up that starts after prepaid days sends nothing until its first charge.
+      await this.payments.syncSubscription(ws).catch(() => undefined);
+      return this.billing.summary(await this.workspaces.ensureForUser(user));
+    }
+    return this.billing.summary(ws);
   }
 
   @Get('history')
@@ -130,7 +136,11 @@ export class BillingController {
   @ApiOkResponse({ type: SubscriptionStartDto })
   async subscribe(@CurrentUser() user: SessionUser, @Body() raw: unknown): Promise<SubscriptionStartDto> {
     const body = parseInput(subscriptionBody, raw);
-    const ws = await this.workspaces.ensureForUser(user);
+    let ws = await this.workspaces.ensureForUser(user);
+    if (ws.subscription?.status === 'incomplete') {
+      await this.payments.syncSubscription(ws).catch(() => undefined);
+      ws = await this.workspaces.ensureForUser(user);
+    }
     return this.payments.subscribe(ws, user, body, this.config.get('APP_URL', { infer: true }));
   }
 

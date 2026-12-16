@@ -16,6 +16,8 @@ const DAY = 86_400_000;
 /** indexx Pay for plans that renew: sign-ups recorded, signed plan messages on demand. */
 function fakeGateway() {
   const signups: any[] = [];
+  const refunds: string[] = [];
+  const orders = new Map<string, any>();
   const reply = (data: unknown, status = 200) => new Response(JSON.stringify({ status, data }), { status });
   let n = 0;
   const live: any[] = [];
@@ -38,19 +40,34 @@ function fakeGateway() {
       });
     }
     if (init.method === 'GET' && path === '/subscriptions') return reply(live);
+    const refund = /^\/orders\/([^/]+)\/refunds$/.exec(path);
+    if (refund) {
+      refunds.push(decodeURIComponent(refund[1]));
+      return reply({});
+    }
+    const getOrder = /^\/orders\/([^/]+)$/.exec(path);
+    if (getOrder) {
+      const o = orders.get(decodeURIComponent(getOrder[1]));
+      return o ? reply(o) : reply({ code: 'not_found' }, 404);
+    }
     const portal = /^\/subscriptions\/([^/]+)\/portal$/.exec(path);
     if (portal) return reply({ url: `https://test.pay.indexx.ai/manage/${portal[1]}` });
     return reply({ code: 'not_found' }, 404);
   }) as unknown as typeof fetch;
 
-  const send = (type: string, data: Record<string, unknown>) => {
-    const raw = Buffer.from(JSON.stringify({ id: `evt_${++n}`, type, data }));
+  let clock = Date.now() - 3600_000;
+  const send = (type: string, data: Record<string, unknown>, created?: Date) => {
+    clock += 1000;
+    const at = created ?? new Date(clock);
+    const raw = Buffer.from(JSON.stringify({ id: `evt_${++n}`, type, created: at.toISOString(), data }));
     const t = Math.floor(Date.now() / 1000);
     const v1 = createHmac('sha256', SECRET).update(`${t}.`).update(raw).digest('hex');
     return { raw, signature: `t=${t},v1=${v1}` };
   };
   return {
     signups,
+    refunds,
+    orders,
     live,
     checkout: new IndexxPayCheckout('ipk_jack', SECRET, 'https://test.api.v1.indexx.ai', fetcher),
     send,
@@ -102,11 +119,12 @@ async function setup(over: Partial<Workspace> = {}) {
     status: 'paid',
     metadata: {},
   });
-  const deliver = async (type: string, data: Record<string, unknown>) => {
-    const m = gw.send(type, data);
+  const deliver = async (type: string, data: Record<string, unknown>, created?: Date) => {
+    const m = gw.send(type, data, created);
     await svc.webhook(m.raw, m.signature);
   };
-  return { svc, gw, ws, id, plain, balance, sub, order, deliver, payments, now };
+  const set = (fields: Record<string, unknown>) => workspaces.updateOne({ _id: ws._id }, { $set: fields });
+  return { svc, gw, ws, id, plain, balance, sub, order, deliver, payments, now, set, workspaces };
 }
 
 describe('Jack plans that renew through indexx Pay', () => {
@@ -118,7 +136,7 @@ describe('Jack plans that renew through indexx Pay', () => {
     const w = await plain();
     expect(w.plan).toBe('pro');
     expect(w.planInterval).toBe('month');
-    expect(new Date(w.proUntil!).toISOString()).toBe(s.currentPeriodEnd);
+    expect(new Date(w.proUntil!).getTime()).toBe(new Date(s.currentPeriodEnd).getTime() + 12 * 3600_000);
     expect(await balance()).toBe(PLAN_LIMITS.pro.monthlyCredits);
     expect((w as any).subscription).toMatchObject({ id: 'ipsub_a', status: 'active', planKey: 'pro-month' });
     const rows = (await payments.find({}).lean()) as unknown as Payment[];
@@ -135,7 +153,9 @@ describe('Jack plans that renew through indexx Pay', () => {
     });
     await deliver('subscription.renewed', { subscription: next, order: order('sub:in_2') });
     await deliver('subscription.renewed', { subscription: next, order: order('sub:in_2') });
-    expect(new Date((await plain()).proUntil!).toISOString()).toBe(next.currentPeriodEnd);
+    expect(new Date((await plain()).proUntil!).getTime()).toBe(
+      new Date(next.currentPeriodEnd).getTime() + 12 * 3600_000,
+    );
   });
 
   it('plan changed up (Plus → Power): Power now, with the extra credits for the rest of the month', async () => {
@@ -188,7 +208,7 @@ describe('Jack plans that renew through indexx Pay', () => {
     });
     const w = await plain();
     expect(w.plan).toBe('pro');
-    expect(new Date(w.proUntil!).toISOString()).toBe(s.currentPeriodEnd);
+    expect(new Date(w.proUntil!).getTime()).toBe(new Date(s.currentPeriodEnd).getTime() + 12 * 3600_000);
     expect((w as any).subscription).toMatchObject({ status: 'cancelled', cancelAtPeriodEnd: true });
   });
 
@@ -227,7 +247,7 @@ describe('Jack plans that renew through indexx Pay', () => {
     await deliver('subscription.activated', { subscription: s, order: order('sub:in_9') });
     const w = await plain();
     expect(w.plan).toBe('pro');
-    expect(new Date(w.proUntil!).toISOString()).toBe(s.currentPeriodEnd);
+    expect(new Date(w.proUntil!).getTime()).toBe(new Date(s.currentPeriodEnd).getTime() + 12 * 3600_000);
   });
 });
 
@@ -286,5 +306,183 @@ describe('Jack sign-up and manage for plans that renew', () => {
     const { svc, deliver, sub, order, plain } = await setup();
     await deliver('subscription.activated', { subscription: sub(), order: order('sub:in_1') });
     expect(await svc.manageUrl((await plain()) as never)).toBe('https://test.pay.indexx.ai/manage/ipsub_a');
+  });
+});
+
+describe('Jack plans that renew: review fixes', () => {
+  const user = { id: 'u1', email: 'buyer@example.test' };
+  const later = (days: number) => new Date(Date.now() + days * DAY).toISOString();
+
+  it('C1: a downgrade’s renewal (lower price, plan still the old one) applies the lower plan', async () => {
+    const { deliver, plain, set, sub, order, payments } = await setup();
+    await deliver('subscription.activated', {
+      subscription: sub({ planKey: 'plus-month' }),
+      order: order('sub:in_1', 5000),
+    });
+    await set({ proUntil: new Date(Date.now() - 3600_000) }); // the renewal lands after the paid time
+    await deliver('subscription.renewed', {
+      subscription: sub({ planKey: 'plus-month', pendingPlanKey: 'pro-month', currentPeriodEnd: later(31) }),
+      order: order('sub:in_2', 2000),
+    });
+    const w = await plain();
+    expect(w.plan).toBe('pro');
+    expect(new Date(w.proUntil!).getTime()).toBeGreaterThan(Date.now() + 30 * DAY);
+    expect(await payments.findOne({ sessionId: 'sub:in_2' }).lean()).toMatchObject({
+      status: 'paid',
+      applied: true,
+    });
+  });
+
+  it('C2: a charge never shortens paid time already bought', async () => {
+    const { deliver, plain, sub, order } = await setup({
+      plan: 'pro',
+      proUntil: new Date(Date.now() + 40 * DAY),
+      planInterval: 'month',
+    } as any);
+    await deliver('subscription.activated', {
+      subscription: sub({ currentPeriodEnd: later(31) }),
+      order: order('sub:in_1'),
+    });
+    expect(new Date((await plain()).proUntil!).getTime()).toBeGreaterThanOrEqual(
+      Date.now() + 40 * DAY - 60_000,
+    );
+  });
+
+  it('C2: no paying by hand while a plan renews automatically', async () => {
+    const { svc, deliver, sub, order, plain } = await setup();
+    await deliver('subscription.activated', { subscription: sub(), order: order('sub:in_1') });
+    await expect(
+      svc.start(
+        (await plain()) as never,
+        user,
+        { kind: 'plan', plan: 'pro', interval: 'month' },
+        'https://jack.app',
+      ),
+    ).rejects.toMatchObject({ code: 'conflict', details: { reason: 'subscription_live' } });
+  });
+
+  it('C3: nothing brings an ended subscription back, even a retried charge', async () => {
+    const { deliver, plain, sub, order } = await setup();
+    await deliver('subscription.activated', { subscription: sub(), order: order('sub:in_1') });
+    await deliver('subscription.ended', { subscription: sub({ status: 'ended' }) });
+    await deliver('subscription.renewed', {
+      subscription: sub({ currentPeriodEnd: later(62) }),
+      order: order('sub:in_2'),
+    });
+    const w = await plain();
+    expect(w.plan).toBe('free');
+    expect((w as any).subscription.status).toBe('ended');
+  });
+
+  it('C4: a charge Jack can’t apply is never refunded (that would end the plan)', async () => {
+    const { deliver, gw, plain, sub, order } = await setup({
+      plan: 'plus',
+      proUntil: new Date(Date.now() + 3600_000),
+      planInterval: 'month',
+    } as any);
+    await deliver('subscription.activated', {
+      subscription: sub({ currentPeriodEnd: later(31) }),
+      order: order('sub:in_1'),
+    });
+    expect(gw.refunds).toEqual([]);
+    expect((await plain()).plan).toBe('pro'); // the last prepaid hour of Power gives way to the subscription
+  });
+
+  it('I1: payment due after the plan lapsed: access back for the 14 days', async () => {
+    const { deliver, plain, set, sub, order } = await setup();
+    await deliver('subscription.activated', { subscription: sub(), order: order('sub:in_1') });
+    const due = new Date(Date.now() - 3600_000);
+    await set({ plan: 'free', proUntil: due });
+    await deliver('subscription.past_due', {
+      subscription: sub({ status: 'past_due', pastDueSince: due.toISOString() }),
+    });
+    const w = await plain();
+    expect(w.plan).toBe('pro');
+    expect(new Date(w.proUntil!).getTime()).toBeGreaterThanOrEqual(due.getTime() + 14 * DAY);
+  });
+
+  it('I2: a subscription that never charged doesn’t take prepaid days away when it ends', async () => {
+    const until = new Date(Date.now() + 60 * DAY);
+    const { deliver, plain, sub } = await setup({
+      plan: 'pro',
+      proUntil: until,
+      planInterval: 'month',
+    } as any);
+    await deliver('subscription.cancelled', {
+      subscription: sub({ status: 'cancelled', currentPeriodEnd: until.toISOString() }),
+    });
+    await deliver('subscription.ended', {
+      subscription: sub({ status: 'ended', currentPeriodEnd: until.toISOString() }),
+    });
+    const w = await plain();
+    expect(w.plan).toBe('pro');
+    expect(new Date(w.proUntil!).getTime()).toBe(until.getTime());
+  });
+
+  it('I3: a sign-up that starts later shows once indexx Pay has it, and can be managed', async () => {
+    const { svc, gw, id, plain } = await setup();
+    await svc.subscribe(
+      (await plain()) as never,
+      user,
+      { plan: 'pro', interval: 'month' },
+      'https://jack.app',
+    );
+    gw.live.push({
+      subscriptionId: 'ipsub_1',
+      merchantCustomerRef: id,
+      planKey: 'pro-month',
+      status: 'active',
+      provider: 'stripe',
+      currentPeriodStart: null,
+      currentPeriodEnd: later(9),
+      cancelAtPeriodEnd: false,
+      pendingPlanKey: null,
+      pastDueSince: null,
+    });
+    await svc.syncSubscription((await plain()) as never);
+    expect(((await plain()) as any).subscription).toMatchObject({ id: 'ipsub_1', status: 'active' });
+    expect(await svc.manageUrl((await plain()) as never)).toBe('https://test.pay.indexx.ai/manage/ipsub_1');
+  });
+
+  it('I4: an older message arriving late doesn’t overwrite a newer one', async () => {
+    const { deliver, plain, sub, order } = await setup();
+    const t = Date.now();
+    await deliver(
+      'subscription.activated',
+      { subscription: sub(), order: order('sub:in_1') },
+      new Date(t - 3000),
+    );
+    await deliver(
+      'subscription.cancelled',
+      { subscription: sub({ status: 'cancelled', cancelAtPeriodEnd: true }) },
+      new Date(t - 1000),
+    );
+    await deliver(
+      'subscription.activated',
+      { subscription: sub(), order: order('sub:in_1') },
+      new Date(t - 2000),
+    );
+    expect(((await plain()) as any).subscription).toMatchObject({
+      status: 'cancelled',
+      cancelAtPeriodEnd: true,
+    });
+  });
+
+  it('I5: a refunded charge shows as refunded once the plan ends', async () => {
+    const { deliver, gw, sub, order, payments } = await setup();
+    await deliver('subscription.activated', { subscription: sub(), order: order('sub:in_1') });
+    gw.orders.set('sub:in_1', {
+      ...order('sub:in_1'),
+      status: 'refunded',
+      refundedCents: 2000,
+      checkoutUrl: '',
+      processing: null,
+    });
+    await deliver('subscription.ended', { subscription: sub({ status: 'ended' }) });
+    expect(await payments.findOne({ sessionId: 'sub:in_1' }).lean()).toMatchObject({
+      status: 'refunded',
+      refundedCents: 2000,
+      applied: false,
+    });
   });
 });
