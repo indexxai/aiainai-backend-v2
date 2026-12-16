@@ -40,6 +40,7 @@ const SUBSCRIPTION_EVENTS: SubscriptionEventName[] = [
   'subscription.payment_failed',
   'subscription.past_due',
   'subscription.cancelled',
+  'subscription.resumed',
   'subscription.ended',
   'subscription.plan_changed',
 ];

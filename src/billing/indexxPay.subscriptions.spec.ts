@@ -212,6 +212,20 @@ describe('Jack plans that renew through indexx Pay', () => {
     expect((w as any).subscription).toMatchObject({ status: 'cancelled', cancelAtPeriodEnd: true });
   });
 
+  it('resumed: the plan shows as renewing again', async () => {
+    const { deliver, plain, sub, order } = await setup();
+    await deliver('subscription.activated', { subscription: sub(), order: order('sub:in_1') });
+    await deliver('subscription.cancelled', {
+      subscription: sub({ status: 'cancelled', cancelAtPeriodEnd: true }),
+    });
+    await deliver('subscription.resumed', {
+      subscription: sub({ status: 'active', cancelAtPeriodEnd: false }),
+    });
+    const w = await plain();
+    expect(w.plan).toBe('pro');
+    expect((w as any).subscription).toMatchObject({ status: 'active', cancelAtPeriodEnd: false });
+  });
+
   it('ended: back to Free now', async () => {
     const { deliver, plain, sub, order } = await setup();
     await deliver('subscription.activated', { subscription: sub(), order: order('sub:in_1') });
