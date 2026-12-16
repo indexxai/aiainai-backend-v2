@@ -48,7 +48,39 @@ export type CheckoutEvent =
   | { type: 'failed'; sessionId: string }
   | { type: 'refunded'; refund: RefundEvent }
   | { type: 'dispute'; dispute: DisputeEvent }
+  /** indexx Pay: a plan that renews changed (see IndexxPayCheckout). */
+  | { type: 'subscription'; name: SubscriptionEventName; subscription: GatewaySubscription; order: SubscriptionOrder | null; previousPlanKey: string | null }
   | { type: 'ignored' };
+
+export type SubscriptionEventName =
+  | 'subscription.activated'
+  | 'subscription.renewed'
+  | 'subscription.payment_failed'
+  | 'subscription.past_due'
+  | 'subscription.cancelled'
+  | 'subscription.ended'
+  | 'subscription.plan_changed';
+
+/** An indexx Pay subscription as it reaches a site. Dates are ISO strings. */
+export interface GatewaySubscription {
+  subscriptionId: string;
+  merchantCustomerRef: string;
+  planKey: string;
+  status: 'incomplete' | 'active' | 'past_due' | 'cancelled' | 'ended';
+  provider: string | null;
+  currentPeriodStart: string | null;
+  currentPeriodEnd: string | null;
+  cancelAtPeriodEnd: boolean;
+  pendingPlanKey: string | null;
+  pastDueSince: string | null;
+}
+
+/** The paid order a charge became on indexx Pay. */
+export interface SubscriptionOrder {
+  merchantOrderRef: string;
+  amountCents: number;
+  currency: string;
+}
 
 /** Takes one-time payments: Stripe Checkout, or a sample stand-in outside production. */
 export interface Checkout {

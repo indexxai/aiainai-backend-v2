@@ -1,5 +1,14 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
-import type { Checkout, CheckoutEvent, CheckoutInput, CheckoutSession } from './checkout.js';
+import type { PlanInterval } from '../database/schemas/workspace.schema.js';
+import type {
+  Checkout,
+  CheckoutEvent,
+  CheckoutInput,
+  CheckoutSession,
+  GatewaySubscription,
+  SubscriptionEventName,
+} from './checkout.js';
+import { PLAN_PRICES, type PaidPlan } from './payments.logic.js';
 
 /**
  * indexx Pay's hosted checkout (card, Apple/Google Pay, PayPal, bank, Zelle, wire, Venmo, USDT),
@@ -10,6 +19,28 @@ import type { Checkout, CheckoutEvent, CheckoutInput, CheckoutSession } from './
  * indexx Pay looks orders up by it. It also stands in for Stripe's payment intent in refunds.
  */
 export const INDEXX_PAY_PREFIX = 'ipgw_';
+
+/** Plans that renew on indexx Pay: one per plan and term. Names as people see them on Jack. */
+export const SUBSCRIPTION_PLAN_NAMES: Record<PaidPlan, string> = { pro: 'Jack Plus', plus: 'Jack Power' };
+const INTERVAL_KEYS: PlanInterval[] = ['month', 'year'];
+
+export const planKeyFor = (plan: PaidPlan, interval: PlanInterval) => `${plan}-${interval}`;
+
+export function planFromKey(key: string | null | undefined): { plan: PaidPlan; interval: PlanInterval } | null {
+  const [plan, interval] = String(key ?? '').split('-');
+  if (!(plan in PLAN_PRICES) || !INTERVAL_KEYS.includes(interval as PlanInterval)) return null;
+  return { plan: plan as PaidPlan, interval: interval as PlanInterval };
+}
+
+const SUBSCRIPTION_EVENTS: SubscriptionEventName[] = [
+  'subscription.activated',
+  'subscription.renewed',
+  'subscription.payment_failed',
+  'subscription.past_due',
+  'subscription.cancelled',
+  'subscription.ended',
+  'subscription.plan_changed',
+];
 
 /** A webhook whose signature doesn't match: answered 400 so indexx Pay shows it as failed. */
 export class IndexxPaySignatureError extends Error {
@@ -72,7 +103,7 @@ export class IndexxPayCheckout implements Checkout {
 
   private async call<T>(
     path: string,
-    init: { method: 'GET' | 'POST'; body?: unknown; auth?: boolean },
+    init: { method: 'GET' | 'POST' | 'PUT'; body?: unknown; auth?: boolean },
   ): Promise<T> {
     const res = await this.fetcher(`${this.base}${path}`, {
       method: init.method,
@@ -113,6 +144,62 @@ export class IndexxPayCheckout implements Checkout {
       },
     });
     return { id: ref, url: order.checkoutUrl };
+  }
+
+  private plansReady: Promise<void> | null = null;
+
+  /** Register the four plans with indexx Pay (same name and price: nothing changes there). */
+  ensurePlans(): Promise<void> {
+    this.plansReady ??= (async () => {
+      for (const interval of INTERVAL_KEYS)
+        for (const plan of Object.keys(PLAN_PRICES) as PaidPlan[])
+          await this.call(`/plans/${planKeyFor(plan, interval)}`, {
+            method: 'PUT',
+            body: { name: SUBSCRIPTION_PLAN_NAMES[plan], amountCents: PLAN_PRICES[plan][interval], interval },
+          });
+    })().catch((err: unknown) => {
+      this.plansReady = null; // try again next time
+      throw err;
+    });
+    return this.plansReady;
+  }
+
+  /** Start a plan that renews; the shopper finishes on indexx Pay's sign-up page. */
+  async subscribe(input: {
+    planKey: string;
+    customerRef: string;
+    email: string;
+    successUrl: string;
+    cancelUrl: string;
+    startAt?: Date;
+  }): Promise<{ id: string; url: string }> {
+    const out = await this.call<{ subscription: GatewaySubscription; checkoutUrl: string }>('/subscriptions', {
+      method: 'POST',
+      body: {
+        planKey: input.planKey,
+        merchantCustomerRef: input.customerRef,
+        customerEmail: input.email,
+        successUrl: input.successUrl,
+        cancelUrl: input.cancelUrl,
+        ...(input.startAt ? { startAt: input.startAt.toISOString() } : {}),
+      },
+    });
+    return { id: out.subscription.subscriptionId, url: out.checkoutUrl };
+  }
+
+  /** A customer's subscriptions on Jack, newest first. */
+  subscriptionsFor(customerRef: string): Promise<GatewaySubscription[]> {
+    return this.call<GatewaySubscription[]>(`/subscriptions?customerRef=${encodeURIComponent(customerRef)}`, {
+      method: 'GET',
+    });
+  }
+
+  /** The shopper's manage page (cancel, resume, change plan, update card). */
+  async manageUrl(subscriptionId: string): Promise<string> {
+    const out = await this.call<{ url: string }>(`/subscriptions/${encodeURIComponent(subscriptionId)}/portal`, {
+      method: 'POST',
+    });
+    return out.url;
   }
 
   async retrieve(id: string) {
@@ -167,7 +254,20 @@ export class IndexxPayCheckout implements Checkout {
     if (given.length !== expected.length || !timingSafeEqual(given, expected))
       throw new IndexxPaySignatureError('Webhook signature does not match.');
 
-    const event = JSON.parse(raw.toString('utf8')) as { type?: string; data?: { order?: GatewayOrder } };
+    const event = JSON.parse(raw.toString('utf8')) as {
+      type?: string;
+      data?: { order?: GatewayOrder; subscription?: GatewaySubscription; previousPlanVersion?: string };
+    };
+    if (SUBSCRIPTION_EVENTS.includes(event.type as SubscriptionEventName) && event.data?.subscription) {
+      const o = event.data.order;
+      return {
+        type: 'subscription',
+        name: event.type as SubscriptionEventName,
+        subscription: event.data.subscription,
+        order: o ? { merchantOrderRef: o.merchantOrderRef, amountCents: o.amountCents, currency: o.currency || 'usd' } : null,
+        previousPlanKey: event.data.previousPlanVersion ? event.data.previousPlanVersion.split('@')[0] : null,
+      };
+    }
     const order = event.data?.order;
     if (!order?.merchantOrderRef?.startsWith(INDEXX_PAY_PREFIX)) return { type: 'ignored' };
     switch (event.type) {

@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { IndexxPayCheckout, IndexxPayError, IndexxPaySignatureError } from './indexxPayCheckout.js';
+import { IndexxPayCheckout, IndexxPayError, IndexxPaySignatureError, planFromKey, planKeyFor } from './indexxPayCheckout.js';
 
 const SECRET = 'whsec_test_secret';
 
@@ -206,5 +206,123 @@ describe('IndexxPayCheckout', () => {
     );
     const m = signed({ type: 'order.paid', data: { order: order() } });
     expect(() => noSecret.parseWebhook(m.raw, m.signature)).toThrow(IndexxPaySignatureError);
+  });
+});
+
+const gwSub = (over: Record<string, unknown> = {}) => ({
+  subscriptionId: 'ipsub_1',
+  merchantCustomerRef: 'w1',
+  customerEmail: 'buyer@example.test',
+  planKey: 'pro-month',
+  planVersionKey: 'pro-month@v1',
+  status: 'active',
+  provider: 'stripe',
+  currentPeriodStart: '2026-12-16T09:00:00.000Z',
+  currentPeriodEnd: '2027-01-16T09:00:00.000Z',
+  cancelAtPeriodEnd: false,
+  pendingPlanKey: null,
+  pastDueSince: null,
+  metadata: {},
+  ...over,
+});
+
+describe('IndexxPayCheckout subscriptions', () => {
+  it('reads a signed plan message: the subscription and the order it paid', () => {
+    const { checkout } = gateway({});
+    const msg = signed({
+      id: 'evt_1',
+      type: 'subscription.renewed',
+      data: { subscription: gwSub(), order: order({ merchantOrderRef: 'sub:in_1', status: 'paid', metadata: {} }) },
+    });
+    const ev = checkout.parseWebhook(msg.raw, msg.signature);
+    expect(ev).toMatchObject({
+      type: 'subscription',
+      name: 'subscription.renewed',
+      subscription: { subscriptionId: 'ipsub_1', planKey: 'pro-month' },
+      order: { merchantOrderRef: 'sub:in_1', amountCents: 2000 },
+      previousPlanKey: null,
+    });
+  });
+
+  it('a plan change carries the plan it came from', () => {
+    const { checkout } = gateway({});
+    const msg = signed({
+      id: 'evt_2',
+      type: 'subscription.plan_changed',
+      data: { subscription: gwSub({ planKey: 'plus-month' }), previousPlanVersion: 'pro-month@v1' },
+    });
+    expect(checkout.parseWebhook(msg.raw, msg.signature)).toMatchObject({
+      type: 'subscription',
+      order: null,
+      previousPlanKey: 'pro-month',
+    });
+  });
+
+  it('a plan message with a bad signature is refused', () => {
+    const { checkout } = gateway({});
+    const msg = signed({ type: 'subscription.ended', data: { subscription: gwSub() } }, undefined, 'other');
+    expect(() => checkout.parseWebhook(msg.raw, msg.signature)).toThrow(IndexxPaySignatureError);
+  });
+
+  it('registers the four plans once, named as people see them', async () => {
+    const seen: Call[] = [];
+    const ok = (c: Call) => {
+      seen.push(c);
+      return { data: {} };
+    };
+    const { checkout } = gateway({
+      'PUT /plans/pro-month': ok,
+      'PUT /plans/plus-month': ok,
+      'PUT /plans/pro-year': ok,
+      'PUT /plans/plus-year': ok,
+    });
+    await checkout.ensurePlans();
+    await checkout.ensurePlans();
+    expect(seen.map((c) => [c.url, c.body])).toEqual([
+      ['/plans/pro-month', { name: 'Jack Plus', amountCents: 2000, interval: 'month' }],
+      ['/plans/plus-month', { name: 'Jack Power', amountCents: 5000, interval: 'month' }],
+      ['/plans/pro-year', { name: 'Jack Plus', amountCents: 20000, interval: 'year' }],
+      ['/plans/plus-year', { name: 'Jack Power', amountCents: 50000, interval: 'year' }],
+    ]);
+  });
+
+  it('signs up with the workspace as the customer and a later start when given', async () => {
+    const { calls, checkout } = gateway({
+      'POST /subscriptions': () => ({ data: { subscription: gwSub({ status: 'incomplete' }), checkoutUrl: 'https://test.pay.indexx.ai/subscribe/ipsub_1' } }),
+    });
+    const out = await checkout.subscribe({
+      planKey: 'pro-month',
+      customerRef: 'w1',
+      email: 'buyer@example.test',
+      successUrl: 'https://jack.app/ok',
+      cancelUrl: 'https://jack.app/no',
+      startAt: new Date('2027-01-01T00:00:00Z'),
+    });
+    expect(out).toEqual({ id: 'ipsub_1', url: 'https://test.pay.indexx.ai/subscribe/ipsub_1' });
+    expect(calls[0].body).toEqual({
+      planKey: 'pro-month',
+      merchantCustomerRef: 'w1',
+      customerEmail: 'buyer@example.test',
+      successUrl: 'https://jack.app/ok',
+      cancelUrl: 'https://jack.app/no',
+      startAt: '2027-01-01T00:00:00.000Z',
+    });
+    expect(calls[0].auth).toBe('Bearer ipk_test_key');
+  });
+
+  it('lists a customer’s subscriptions and asks for a manage link', async () => {
+    const { calls, checkout } = gateway({
+      'GET /subscriptions': () => ({ data: [gwSub()] }),
+      'POST /subscriptions/ipsub_1/portal': () => ({ data: { url: 'https://test.pay.indexx.ai/manage/tok' } }),
+    });
+    expect((await checkout.subscriptionsFor('w1')).map((s) => s.subscriptionId)).toEqual(['ipsub_1']);
+    expect(calls[0].url).toBe('/subscriptions');
+    expect(await checkout.manageUrl('ipsub_1')).toBe('https://test.pay.indexx.ai/manage/tok');
+  });
+
+  it('maps plan keys both ways', () => {
+    expect(planKeyFor('plus', 'year')).toBe('plus-year');
+    expect(planFromKey('pro-month')).toEqual({ plan: 'pro', interval: 'month' });
+    expect(planFromKey('personal')).toBeNull();
   });
 });
