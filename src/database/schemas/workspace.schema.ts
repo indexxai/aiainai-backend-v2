@@ -33,6 +33,8 @@ export interface WorkspaceSubscription {
   eventAt?: Date | null;
   /** When Jack started the sign-up. */
   startedAt?: Date | null;
+  /** Set once Jack has applied this subscription's end (back to Free), so it's done only once. */
+  endApplied?: boolean;
 }
 
 /**

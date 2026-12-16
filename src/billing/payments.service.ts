@@ -514,8 +514,11 @@ export class PaymentsService implements OnApplicationBootstrap {
     if (!ws) return;
     const stored = ws.subscription ?? null;
     const same = stored?.id === s.subscriptionId;
-    // Ended is final: a late or retried message for it must not bring the plan back.
-    if (same && stored!.status === 'ended') return;
+    // Ended is final: a late or retried message for it must not bring the plan back. The one
+    // exception is the "ended" message itself, when the end hasn't been applied yet: staff ending
+    // a plan right away sends "cancelled" with status ended first, then "ended".
+    if (same && stored!.status === 'ended' && (ev.name !== 'subscription.ended' || stored!.endApplied))
+      return;
     const isCurrent =
       !stored ||
       same ||
@@ -546,6 +549,7 @@ export class PaymentsService implements OnApplicationBootstrap {
               provider: s.provider ?? null,
               eventAt: at,
               startedAt: (same && stored?.startedAt) || null,
+              endApplied: (same && stored?.endApplied) || false,
             },
           },
         },
@@ -600,7 +604,13 @@ export class PaymentsService implements OnApplicationBootstrap {
         await this.workspaces.updateMany({ parentWorkspaceId: wsId }, { $set: { plan } });
       return;
     }
-    if (ev.name === 'subscription.ended') await this.subscriptionEnded(wsId, s.subscriptionId);
+    if (ev.name === 'subscription.ended') {
+      await this.subscriptionEnded(wsId, s.subscriptionId);
+      await this.workspaces.updateOne(
+        { _id: wsId, 'subscription.id': s.subscriptionId },
+        { $set: { 'subscription.endApplied': true } },
+      );
+    }
   }
 
   /** The newest charge of this subscription that Jack applied. */

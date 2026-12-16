@@ -226,6 +226,24 @@ describe('Jack plans that renew through indexx Pay', () => {
     expect((w as any).subscription).toMatchObject({ status: 'active', cancelAtPeriodEnd: false });
   });
 
+  it('ended right away by staff: "cancelled" (already ended) then "ended" still goes back to Free', async () => {
+    const { deliver, plain, sub, order } = await setup();
+    await deliver('subscription.activated', { subscription: sub(), order: order('sub:in_1') });
+    await deliver('subscription.cancelled', { subscription: sub({ status: 'ended', cancelAtPeriodEnd: false }) });
+    await deliver('subscription.ended', { subscription: sub({ status: 'ended', cancelAtPeriodEnd: false }) });
+    expect((await plain()).plan).toBe('free');
+  });
+
+  it('a retried "ended" after the end was applied changes nothing (prepaid bought since stays)', async () => {
+    const { deliver, plain, sub, order, workspaces, ws } = await setup();
+    await deliver('subscription.activated', { subscription: sub(), order: order('sub:in_1') });
+    await deliver('subscription.ended', { subscription: sub({ status: 'ended' }) });
+    expect((await plain()).plan).toBe('free');
+    await workspaces.updateOne({ _id: ws._id }, { $set: { plan: 'pro' } });
+    await deliver('subscription.ended', { subscription: sub({ status: 'ended' }) });
+    expect((await plain()).plan).toBe('pro');
+  });
+
   it('ended: back to Free now', async () => {
     const { deliver, plain, sub, order } = await setup();
     await deliver('subscription.activated', { subscription: sub(), order: order('sub:in_1') });
