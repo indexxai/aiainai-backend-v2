@@ -14,10 +14,12 @@ import { PLAN_LIMITS, PLAN_RANK, monthsAfter } from '../plans/plans.config.js';
 import {
   CHECKOUT,
   type Checkout,
+  type CheckoutEvent,
   type CheckoutSession,
   type DisputeEvent,
   type RefundEvent,
 } from './checkout.js';
+import { planFromKey } from './indexxPayCheckout.js';
 import {
   PLAN_PRICES,
   TERM_MONTHS,
@@ -395,6 +397,131 @@ export class PaymentsService implements OnApplicationBootstrap {
     if (event.type === 'failed') await this.ended(event.sessionId, 'failed');
     if (event.type === 'refunded') await this.refunded(event.refund);
     if (event.type === 'dispute') await this.disputed(event.dispute);
+    if (event.type === 'subscription') await this.subscriptionEvent(event);
+  }
+
+  /**
+   * A plan that renews through indexx Pay changed. Charges apply like a prepaid term (paid up to
+   * indexx Pay's period end); the rest moves access. Only the workspace's current subscription
+   * counts: a message about an old or replaced sign-up changes nothing.
+   */
+  async subscriptionEvent(ev: Extract<CheckoutEvent, { type: 'subscription' }>): Promise<void> {
+    const s = ev.subscription;
+    const ref = s.merchantCustomerRef;
+    const target = planFromKey(s.planKey);
+    if (!Types.ObjectId.isValid(ref) || !target) {
+      this.logger.warn({ subscriptionId: s.subscriptionId, ref, planKey: s.planKey }, 'Plan message without our details');
+      return;
+    }
+    const wsId = new Types.ObjectId(ref);
+    const ws = await this.workspaces.findById(wsId).lean();
+    if (!ws) return;
+    const stored = ws.subscription ?? null;
+    const isCurrent =
+      !stored ||
+      stored.id === s.subscriptionId ||
+      (ev.name === 'subscription.activated' && ['ended', 'incomplete'].includes(stored.status));
+    if (!isCurrent) {
+      this.logger.warn({ subscriptionId: s.subscriptionId, current: stored?.id }, 'Plan message for another subscription; ignored');
+      return;
+    }
+    const periodEnd = s.currentPeriodEnd ? new Date(s.currentPeriodEnd) : null;
+    await this.workspaces.updateOne(
+      { _id: wsId },
+      {
+        $set: {
+          subscription: {
+            id: s.subscriptionId,
+            status: s.status,
+            planKey: s.planKey,
+            cancelAtPeriodEnd: !!s.cancelAtPeriodEnd,
+            currentPeriodEnd: periodEnd,
+            pastDueSince: s.pastDueSince ? new Date(s.pastDueSince) : null,
+            provider: s.provider ?? null,
+          },
+        },
+      },
+    );
+
+    if ((ev.name === 'subscription.activated' || ev.name === 'subscription.renewed') && ev.order) {
+      const paidUp = isPaidUp(ws);
+      await this.fulfill(
+        {
+          id: ev.order.merchantOrderRef,
+          paid: true,
+          open: false,
+          amountCents: ev.order.amountCents,
+          currency: ev.order.currency,
+          paymentIntentId: ev.order.merchantOrderRef,
+          metadata: {
+            workspaceId: ref,
+            kind: 'plan',
+            product: target.plan,
+            interval: target.interval,
+            planKind: paidUp && ws.plan === target.plan ? 'renew' : 'buy',
+            cents: String(PLAN_PRICES[target.plan][target.interval]),
+            fromPlan: ws.plan,
+            subscriptionId: s.subscriptionId,
+          },
+        },
+        { until: periodEnd ?? undefined },
+      );
+      return;
+    }
+    if (ev.name === 'subscription.plan_changed') return this.subscriptionPlanChanged(ev, wsId, target.plan);
+    if (ev.name === 'subscription.past_due' && s.pastDueSince) {
+      // Fourteen days to pay before indexx Pay ends the plan: access stays meanwhile.
+      const grace = new Date(new Date(s.pastDueSince).getTime() + 14 * 86_400_000);
+      if (isPaidUp(ws) && ws.proUntil && ws.proUntil < grace)
+        await this.workspaces.updateOne({ _id: wsId, proUntil: ws.proUntil }, { $set: { proUntil: grace } });
+      return;
+    }
+    if (ev.name === 'subscription.ended' && ws.plan !== 'free' && stored?.id === s.subscriptionId) {
+      const now = new Date();
+      // Prepaid time bought on top of the subscription stays theirs.
+      const subscriptionUntil = (periodEnd?.getTime() ?? 0) + 15 * 86_400_000;
+      if (ws.proUntil && ws.proUntil.getTime() > subscriptionUntil) return;
+      const res = await this.workspaces.updateOne(
+        { _id: wsId, plan: ws.plan },
+        { $set: { plan: 'free', proUntil: now, planEndedAt: now, lastPlan: ws.plan } },
+      );
+      if (!res.matchedCount) return;
+      await this.workspaces.updateMany({ parentWorkspaceId: wsId }, { $set: { plan: 'free' } });
+      await this.credits.expirePlanCredits({
+        workspaceId: wsId,
+        key: `expire:ipsub:${s.subscriptionId}`,
+        reason: `${label(ws.plan)} ended`,
+      });
+    }
+  }
+
+  /** Up: the higher plan now, with its extra credits for the rest of this month. Down: the lower plan. */
+  private async subscriptionPlanChanged(
+    ev: Extract<CheckoutEvent, { type: 'subscription' }>,
+    wsId: Types.ObjectId,
+    plan: PaidPlan,
+  ) {
+    const from = planFromKey(ev.previousPlanKey);
+    const ws = await this.workspaces.findById(wsId).lean();
+    if (!ws || !from || ws.plan === plan || !isPaidUp(ws)) return;
+    const marker = `${ev.subscription.subscriptionId}|${ev.previousPlanKey}>${ev.subscription.planKey}|${ws.proUntil?.toISOString() ?? ''}`;
+    if ((ws.appliedPayments ?? []).includes(marker)) return;
+    const up = PLAN_RANK[plan] > PLAN_RANK[ws.plan];
+    const credits = up ? (quotePlan(ws, plan, ws.planInterval ?? from.interval)?.credits ?? 0) : 0;
+    const res = await this.workspaces.updateOne(
+      { _id: wsId, plan: ws.plan, appliedPayments: { $ne: marker } },
+      { $set: { plan }, $push: { appliedPayments: marker } },
+    );
+    if (!res.matchedCount) return;
+    await this.workspaces.updateMany({ parentWorkspaceId: wsId }, { $set: { plan } });
+    if (credits > 0)
+      await this.credits.grant({
+        workspaceId: wsId,
+        bucket: 'plan',
+        amount: credits,
+        key: `ipsub:${marker}`,
+        reason: `Upgrade to ${label(plan)}: ${n(credits)} more credits this month`,
+      });
   }
 
   /** Left without paying (expired), or the bank turned it down after Stripe said OK (failed). */
@@ -411,7 +538,7 @@ export class PaymentsService implements OnApplicationBootstrap {
   }
 
   /** Apply a paid checkout. Every step is idempotent, so retries and the webhook can't double-apply. */
-  async fulfill(session: CheckoutSession): Promise<void> {
+  async fulfill(session: CheckoutSession, opts: { until?: Date } = {}): Promise<void> {
     const { workspaceId, kind, product, fromPlan } = session.metadata;
     const known0 = await this.payments.findOne({ sessionId: session.id }).lean<PaymentRow>();
     const plan = kind === 'plan' ? planTerms(session.metadata, known0) : null;
@@ -430,7 +557,7 @@ export class PaymentsService implements OnApplicationBootstrap {
     const credits = kind === 'topup' ? TOPUP_PACKS[product as PackId].credits : (known0?.credits ?? 0);
     const wsId = new Types.ObjectId(workspaceId);
     // Receipts aren't in the webhook's copy of the session; ask Stripe once.
-    if (!session.receiptUrl && this.checkout.mode === 'live')
+    if (!session.receiptUrl && this.checkout.mode === 'live' && !session.id.startsWith('sub:'))
       session = await this.checkout.retrieve(session.id).catch(() => session);
     const known = await this.payments.findOne({ sessionId: session.id }).lean<PaymentRow>();
     // Already done, refunded straight away, or paused by a bank dispute: nothing to apply.
@@ -485,7 +612,7 @@ export class PaymentsService implements OnApplicationBootstrap {
       await this.payments.updateOne({ sessionId: session.id }, { $set: { applied: true } });
       return;
     }
-    await this.applyPlan(wsId, product as PaidPlan, plan!, session);
+    await this.applyPlan(wsId, product as PaidPlan, plan!, session, undefined, opts.until);
   }
 
   /**
@@ -505,6 +632,8 @@ export class PaymentsService implements OnApplicationBootstrap {
     session: CheckoutSession,
     /** Applying again after a bank dispute was won: its own keys, and never a refund. */
     again?: string,
+    /** A plan that renews: paid up to the end of indexx Pay's period, not a term counted here. */
+    untilOverride?: Date,
   ) {
     const marker = `${session.id}|plan`;
     const key = again ?? `stripe:${session.id}`;
@@ -538,7 +667,9 @@ export class PaymentsService implements OnApplicationBootstrap {
         const credits =
           action === 'start' ? PLAN_LIMITS[plan].monthlyCredits : action === 'upgrade' ? terms.credits : 0;
         const until =
-          action === 'start'
+          action !== 'upgrade' && untilOverride
+            ? untilOverride
+            : action === 'start'
             ? monthsAfter(now, months)
             : action === 'extend'
               ? monthsAfter(ws.proUntil!, months)

@@ -21,6 +21,16 @@ export class BusinessProfile {
   helpWith?: string[];
 }
 
+export interface WorkspaceSubscription {
+  id: string;
+  status: 'incomplete' | 'active' | 'past_due' | 'cancelled' | 'ended';
+  planKey: string;
+  cancelAtPeriodEnd: boolean;
+  currentPeriodEnd: Date | null;
+  pastDueSince: Date | null;
+  provider: string | null;
+}
+
 /**
  * The owner of all data. Each person has a Personal workspace (their plan and credits live
  * here) and can add one Business workspace. Every record belongs to one workspace, so the two
@@ -50,6 +60,8 @@ export class Workspace {
   /** Checkout sessions already applied to this plan, so a payment never counts twice. */
   @Prop({ type: [String], default: [] }) appliedPayments!: string[];
   @Prop({ type: String }) stripeCustomerId?: string;
+  /** The plan that renews through indexx Pay, as its last message left it (null: none). */
+  @Prop({ type: Object, default: null }) subscription?: WorkspaceSubscription | null;
   @Prop({ type: String, enum: SPACE_KINDS, default: 'personal' }) kind!: SpaceKind;
   /** Business only: the owner's Personal workspace, which pays for it. */
   @Prop({ type: Types.ObjectId, ref: 'Workspace' }) parentWorkspaceId?: Types.ObjectId;
