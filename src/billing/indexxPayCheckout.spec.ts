@@ -1,6 +1,12 @@
 import { createHmac } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { IndexxPayCheckout, IndexxPayError, IndexxPaySignatureError, planFromKey, planKeyFor } from './indexxPayCheckout.js';
+import {
+  IndexxPayCheckout,
+  IndexxPayError,
+  IndexxPaySignatureError,
+  planFromKey,
+  planKeyFor,
+} from './indexxPayCheckout.js';
 
 const SECRET = 'whsec_test_secret';
 
@@ -232,7 +238,10 @@ describe('IndexxPayCheckout subscriptions', () => {
     const msg = signed({
       id: 'evt_1',
       type: 'subscription.renewed',
-      data: { subscription: gwSub(), order: order({ merchantOrderRef: 'sub:in_1', status: 'paid', metadata: {} }) },
+      data: {
+        subscription: gwSub(),
+        order: order({ merchantOrderRef: 'sub:in_1', status: 'paid', metadata: {} }),
+      },
     });
     const ev = checkout.parseWebhook(msg.raw, msg.signature);
     expect(ev).toMatchObject({
@@ -288,7 +297,12 @@ describe('IndexxPayCheckout subscriptions', () => {
 
   it('signs up with the workspace as the customer and a later start when given', async () => {
     const { calls, checkout } = gateway({
-      'POST /subscriptions': () => ({ data: { subscription: gwSub({ status: 'incomplete' }), checkoutUrl: 'https://test.pay.indexx.ai/subscribe/ipsub_1' } }),
+      'POST /subscriptions': () => ({
+        data: {
+          subscription: gwSub({ status: 'incomplete' }),
+          checkoutUrl: 'https://test.pay.indexx.ai/subscribe/ipsub_1',
+        },
+      }),
     });
     const out = await checkout.subscribe({
       planKey: 'pro-month',
@@ -313,7 +327,9 @@ describe('IndexxPayCheckout subscriptions', () => {
   it('lists a customer’s subscriptions and asks for a manage link', async () => {
     const { calls, checkout } = gateway({
       'GET /subscriptions': () => ({ data: [gwSub()] }),
-      'POST /subscriptions/ipsub_1/portal': () => ({ data: { url: 'https://test.pay.indexx.ai/manage/tok' } }),
+      'POST /subscriptions/ipsub_1/portal': () => ({
+        data: { url: 'https://test.pay.indexx.ai/manage/tok' },
+      }),
     });
     expect((await checkout.subscriptionsFor('w1')).map((s) => s.subscriptionId)).toEqual(['ipsub_1']);
     expect(calls[0].url).toBe('/subscriptions');

@@ -90,6 +90,31 @@ export class BillingSummaryDto {
     description: 'Who takes the payment: indexx Pay where its key is set, otherwise Stripe',
   })
   checkoutProvider!: 'indexx_pay' | 'stripe';
+  @ApiProperty({
+    description: 'Plans that renew automatically can be started (indexx Pay takes the payments)',
+  })
+  subscriptions!: boolean;
+  @ApiProperty({
+    type: () => SubscriptionShownDto,
+    nullable: true,
+    description: 'The plan that renews, if any',
+  })
+  subscription!: SubscriptionShownDto | null;
+}
+
+export class SubscriptionShownDto {
+  @ApiProperty({ enum: ['active', 'past_due', 'cancelled'] }) status!: 'active' | 'past_due' | 'cancelled';
+  @ApiProperty({ enum: ['pro', 'plus'] }) plan!: 'pro' | 'plus';
+  @ApiProperty({ enum: ['month', 'year'] }) interval!: 'month' | 'year';
+  @ApiProperty({ type: String, nullable: true, description: 'Next automatic charge' }) renewsOn!:
+    string | null;
+  @ApiProperty({ type: String, nullable: true, description: 'Cancelled: the plan ends here' }) endsOn!:
+    string | null;
+  @ApiProperty({ description: 'A renewal failed; it must be paid within 14 days' }) paymentDue!: boolean;
+}
+
+export class SubscriptionStartDto {
+  @ApiProperty({ description: 'indexx Pay’s sign-up page, or its manage page' }) url!: string;
 }
 
 export class HistoryItemDto {

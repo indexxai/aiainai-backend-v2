@@ -4,12 +4,12 @@ import { Types, type Model } from 'mongoose';
 import { CreditEntry, type EntryType } from '../credits/credit.schema.js';
 import { CreditsService } from '../credits/credits.service.js';
 import { UsageEvent } from '../database/schemas/usage-event.schema.js';
-import type { Plan, PlanInterval } from '../database/schemas/workspace.schema.js';
+import type { Plan, PlanInterval, WorkspaceSubscription } from '../database/schemas/workspace.schema.js';
 import { ModelsService } from '../models/models.service.js';
 import { PLAN_LIMITS } from '../plans/plans.config.js';
 import type { BillingSummaryDto, HistoryDto, HistoryItemDto } from './billing.dto.js';
 import { CHECKOUT, type Checkout } from './checkout.js';
-import { IndexxPayCheckout } from './indexxPayCheckout.js';
+import { IndexxPayCheckout, planFromKey } from './indexxPayCheckout.js';
 import { planOffers } from './payments.logic.js';
 
 export const TOOL_LABELS: Record<string, string> = {
@@ -35,6 +35,7 @@ interface WorkspaceLike {
   planBoughtAt?: Date | null;
   planEndedAt?: Date | null;
   lastPlan?: string | null;
+  subscription?: WorkspaceSubscription | null;
 }
 
 /** How long after a paid plan ran out the Billing page still says so. */
@@ -105,6 +106,9 @@ export class BillingService {
       payments: this.checkout.mode,
       // Who takes the money, so the billing screens name the right one.
       checkoutProvider: this.checkout instanceof IndexxPayCheckout ? 'indexx_pay' : 'stripe',
+      // Plans that renew run on indexx Pay only.
+      subscriptions: this.checkout instanceof IndexxPayCheckout,
+      subscription: subscriptionShown(ws.subscription),
       credits: { ...bal, monthly: limits.monthlyCredits },
       // Files arrive in a later milestone; nothing is stored yet.
       storage: { usedBytes: 0, limitBytes: limits.storageBytes },
@@ -165,5 +169,22 @@ function entryItem(e: EntryRow): HistoryItemDto {
     activity: e.reason,
     status: e.amount < 0 ? 'expired' : 'added',
     credits: e.amount,
+  };
+}
+
+/** The plan that renews, as the billing page shows it (null: none, not finished, or ended). */
+function subscriptionShown(s: WorkspaceSubscription | null | undefined) {
+  if (!s || s.status === 'incomplete' || s.status === 'ended') return null;
+  const p = planFromKey(s.planKey);
+  if (!p) return null;
+  const end = s.currentPeriodEnd ? new Date(s.currentPeriodEnd).toISOString() : null;
+  const ending = s.status === 'cancelled' || s.cancelAtPeriodEnd;
+  return {
+    status: s.status,
+    plan: p.plan,
+    interval: p.interval,
+    renewsOn: ending ? null : end,
+    endsOn: ending ? end : null,
+    paymentDue: s.status === 'past_due',
   };
 }

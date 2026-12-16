@@ -26,7 +26,9 @@ const INTERVAL_KEYS: PlanInterval[] = ['month', 'year'];
 
 export const planKeyFor = (plan: PaidPlan, interval: PlanInterval) => `${plan}-${interval}`;
 
-export function planFromKey(key: string | null | undefined): { plan: PaidPlan; interval: PlanInterval } | null {
+export function planFromKey(
+  key: string | null | undefined,
+): { plan: PaidPlan; interval: PlanInterval } | null {
   const [plan, interval] = String(key ?? '').split('-');
   if (!(plan in PLAN_PRICES) || !INTERVAL_KEYS.includes(interval as PlanInterval)) return null;
   return { plan: plan as PaidPlan, interval: interval as PlanInterval };
@@ -173,17 +175,20 @@ export class IndexxPayCheckout implements Checkout {
     cancelUrl: string;
     startAt?: Date;
   }): Promise<{ id: string; url: string }> {
-    const out = await this.call<{ subscription: GatewaySubscription; checkoutUrl: string }>('/subscriptions', {
-      method: 'POST',
-      body: {
-        planKey: input.planKey,
-        merchantCustomerRef: input.customerRef,
-        customerEmail: input.email,
-        successUrl: input.successUrl,
-        cancelUrl: input.cancelUrl,
-        ...(input.startAt ? { startAt: input.startAt.toISOString() } : {}),
+    const out = await this.call<{ subscription: GatewaySubscription; checkoutUrl: string }>(
+      '/subscriptions',
+      {
+        method: 'POST',
+        body: {
+          planKey: input.planKey,
+          merchantCustomerRef: input.customerRef,
+          customerEmail: input.email,
+          successUrl: input.successUrl,
+          cancelUrl: input.cancelUrl,
+          ...(input.startAt ? { startAt: input.startAt.toISOString() } : {}),
+        },
       },
-    });
+    );
     return { id: out.subscription.subscriptionId, url: out.checkoutUrl };
   }
 
@@ -196,9 +201,12 @@ export class IndexxPayCheckout implements Checkout {
 
   /** The shopper's manage page (cancel, resume, change plan, update card). */
   async manageUrl(subscriptionId: string): Promise<string> {
-    const out = await this.call<{ url: string }>(`/subscriptions/${encodeURIComponent(subscriptionId)}/portal`, {
-      method: 'POST',
-    });
+    const out = await this.call<{ url: string }>(
+      `/subscriptions/${encodeURIComponent(subscriptionId)}/portal`,
+      {
+        method: 'POST',
+      },
+    );
     return out.url;
   }
 
@@ -264,7 +272,13 @@ export class IndexxPayCheckout implements Checkout {
         type: 'subscription',
         name: event.type as SubscriptionEventName,
         subscription: event.data.subscription,
-        order: o ? { merchantOrderRef: o.merchantOrderRef, amountCents: o.amountCents, currency: o.currency || 'usd' } : null,
+        order: o
+          ? {
+              merchantOrderRef: o.merchantOrderRef,
+              amountCents: o.amountCents,
+              currency: o.currency || 'usd',
+            }
+          : null,
         previousPlanKey: event.data.previousPlanVersion ? event.data.previousPlanVersion.split('@')[0] : null,
       };
     }
