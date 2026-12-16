@@ -3651,6 +3651,70 @@
         ]
       }
     },
+    "/api/billing/subscription": {
+      "post": {
+        "operationId": "BillingController_subscribe",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubscriptionStartDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Start a plan that renews automatically (indexx Pay); returns its sign-up page",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/billing/subscription/manage": {
+      "post": {
+        "operationId": "BillingController_manageSubscription",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubscriptionStartDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "indexx Pay’s page to manage the plan that renews (cancel, change, card)",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
     "/api/billing/checkout/{id}/confirm": {
       "post": {
         "operationId": "BillingController_confirm",
@@ -8772,6 +8836,55 @@
           "until"
         ]
       },
+      "SubscriptionShownDto": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "past_due",
+              "cancelled"
+            ]
+          },
+          "plan": {
+            "type": "string",
+            "enum": [
+              "pro",
+              "plus"
+            ]
+          },
+          "interval": {
+            "type": "string",
+            "enum": [
+              "month",
+              "year"
+            ]
+          },
+          "renewsOn": {
+            "type": "string",
+            "nullable": true,
+            "description": "Next automatic charge"
+          },
+          "endsOn": {
+            "type": "string",
+            "nullable": true,
+            "description": "Cancelled: the plan ends here"
+          },
+          "paymentDue": {
+            "type": "boolean",
+            "description": "A renewal failed; it must be paid within 14 days"
+          }
+        },
+        "required": [
+          "status",
+          "plan",
+          "interval",
+          "renewsOn",
+          "endsOn",
+          "paymentDue"
+        ]
+      },
       "BillingSummaryDto": {
         "type": "object",
         "properties": {
@@ -8810,6 +8923,28 @@
               "off"
             ],
             "description": "Stripe, the local stand-in, or off"
+          },
+          "checkoutProvider": {
+            "type": "string",
+            "enum": [
+              "indexx_pay",
+              "stripe"
+            ],
+            "description": "Who takes the payment: indexx Pay where its key is set, otherwise Stripe"
+          },
+          "subscriptions": {
+            "type": "boolean",
+            "description": "Plans that renew automatically can be started (indexx Pay takes the payments)"
+          },
+          "subscription": {
+            "nullable": true,
+            "description": "The plan that renews, if any",
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SubscriptionShownDto"
+              }
+            ]
           }
         },
         "required": [
@@ -8819,7 +8954,10 @@
           "byTool",
           "usedThisPeriod",
           "offers",
-          "payments"
+          "payments",
+          "checkoutProvider",
+          "subscriptions",
+          "subscription"
         ]
       },
       "HistoryItemDto": {
@@ -9049,6 +9187,18 @@
         "required": [
           "url",
           "reused"
+        ]
+      },
+      "SubscriptionStartDto": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "indexx Pay’s sign-up page, or its manage page"
+          }
+        },
+        "required": [
+          "url"
         ]
       },
       "CheckoutResultDto": {
