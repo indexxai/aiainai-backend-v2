@@ -57,6 +57,8 @@ export class Payment {
   @Prop({ type: String, enum: DISPUTE_STATES, default: null }) dispute?: DisputeState | null;
   /** A short line for the person, e.g. why it was refunded. */
   @Prop({ type: String, maxlength: 200 }) note?: string;
+  /** A charge of a plan that renews through indexx Pay: its subscription. */
+  @Prop({ type: String, index: true, sparse: true }) subscriptionId?: string;
 }
 
 export type PaymentDocument = HydratedDocument<Payment>;

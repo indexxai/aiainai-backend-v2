@@ -192,6 +192,12 @@ export class IndexxPayCheckout implements Checkout {
     return { id: out.subscription.subscriptionId, url: out.checkoutUrl };
   }
 
+  /** Where an order stands on indexx Pay (refunds of plan charges are not sent as messages). */
+  async orderState(ref: string): Promise<{ status: GatewayOrder['status']; refundedCents: number }> {
+    const o = await this.call<GatewayOrder>(`/orders/${encodeURIComponent(ref)}`, { method: 'GET' });
+    return { status: o.status, refundedCents: o.refundedCents ?? 0 };
+  }
+
   /** A customer's subscriptions on Jack, newest first. */
   subscriptionsFor(customerRef: string): Promise<GatewaySubscription[]> {
     return this.call<GatewaySubscription[]>(`/subscriptions?customerRef=${encodeURIComponent(customerRef)}`, {
@@ -264,6 +270,7 @@ export class IndexxPayCheckout implements Checkout {
 
     const event = JSON.parse(raw.toString('utf8')) as {
       type?: string;
+      created?: string;
       data?: { order?: GatewayOrder; subscription?: GatewaySubscription; previousPlanVersion?: string };
     };
     if (SUBSCRIPTION_EVENTS.includes(event.type as SubscriptionEventName) && event.data?.subscription) {
@@ -280,6 +287,7 @@ export class IndexxPayCheckout implements Checkout {
             }
           : null,
         previousPlanKey: event.data.previousPlanVersion ? event.data.previousPlanVersion.split('@')[0] : null,
+        at: event.created ?? null,
       };
     }
     const order = event.data?.order;

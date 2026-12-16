@@ -55,6 +55,8 @@ export type CheckoutEvent =
       subscription: GatewaySubscription;
       order: SubscriptionOrder | null;
       previousPlanKey: string | null;
+      /** When indexx Pay sent it: a retried or late message is older than the last one applied. */
+      at: string | null;
     }
   | { type: 'ignored' };
 

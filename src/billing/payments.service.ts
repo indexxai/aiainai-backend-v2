@@ -57,6 +57,10 @@ export type PaymentRowStatus = 'paid' | 'refunded' | 'partly_refunded' | 'failed
 type PaymentRow = Payment & { _id: Types.ObjectId; createdAt?: Date };
 
 const n = (x: number) => x.toLocaleString('en-US');
+/** Paid up a little past a renewing plan's period end: the card is charged an hour or so after it. */
+const SUBSCRIPTION_MARGIN_MS = 12 * 3_600_000;
+/** A sign-up awaiting its first payment (bank, Zelle…) still blocks paying by hand for a day. */
+const SIGNUP_HOLD_MS = 86_400_000;
 const usd = (cents: number) => `$${(cents / 100).toFixed(cents % 100 ? 2 : 0)}`;
 const day = (d: Date) =>
   d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
@@ -188,6 +192,13 @@ export class PaymentsService implements OnApplicationBootstrap {
         'service_unavailable',
         'Payments are paused for a moment. Please try again later.',
         HttpStatus.SERVICE_UNAVAILABLE,
+      );
+    if (req.kind === 'plan' && renewsAutomatically(ws))
+      throw new AppError(
+        'conflict',
+        'Your plan renews automatically. Change or cancel it on Manage plan.',
+        HttpStatus.CONFLICT,
+        { reason: 'subscription_live' },
       );
     const item = this.item(ws, req);
     const [open] = await this.payments
@@ -462,6 +473,8 @@ export class PaymentsService implements OnApplicationBootstrap {
             currentPeriodEnd: null,
             pastDueSince: null,
             provider: null,
+            eventAt: null,
+            startedAt: new Date(),
           },
         },
       },
@@ -474,7 +487,7 @@ export class PaymentsService implements OnApplicationBootstrap {
     if (
       !(this.checkout instanceof IndexxPayCheckout) ||
       !ws.subscription ||
-      ws.subscription.status === 'incomplete'
+      ws.subscription.status === 'ended'
     )
       throw new AppError('not_found', 'You have no plan that renews.', HttpStatus.NOT_FOUND);
     return this.checkout.manageUrl(ws.subscription.id);
@@ -488,8 +501,8 @@ export class PaymentsService implements OnApplicationBootstrap {
   async subscriptionEvent(ev: Extract<CheckoutEvent, { type: 'subscription' }>): Promise<void> {
     const s = ev.subscription;
     const ref = s.merchantCustomerRef;
-    const target = planFromKey(s.planKey);
-    if (!Types.ObjectId.isValid(ref) || !target) {
+    const named = planFromKey(s.planKey);
+    if (!Types.ObjectId.isValid(ref) || !named) {
       this.logger.warn(
         { subscriptionId: s.subscriptionId, ref, planKey: s.planKey },
         'Plan message without our details',
@@ -500,9 +513,12 @@ export class PaymentsService implements OnApplicationBootstrap {
     const ws = await this.workspaces.findById(wsId).lean();
     if (!ws) return;
     const stored = ws.subscription ?? null;
+    const same = stored?.id === s.subscriptionId;
+    // Ended is final: a late or retried message for it must not bring the plan back.
+    if (same && stored!.status === 'ended') return;
     const isCurrent =
       !stored ||
-      stored.id === s.subscriptionId ||
+      same ||
       (ev.name === 'subscription.activated' && ['ended', 'incomplete'].includes(stored.status));
     if (!isCurrent) {
       this.logger.warn(
@@ -511,34 +527,47 @@ export class PaymentsService implements OnApplicationBootstrap {
       );
       return;
     }
+    const at = ev.at ? new Date(ev.at) : new Date();
     const periodEnd = s.currentPeriodEnd ? new Date(s.currentPeriodEnd) : null;
-    await this.workspaces.updateOne(
-      { _id: wsId },
-      {
-        $set: {
-          subscription: {
-            id: s.subscriptionId,
-            status: s.status,
-            planKey: s.planKey,
-            cancelAtPeriodEnd: !!s.cancelAtPeriodEnd,
-            currentPeriodEnd: periodEnd,
-            pastDueSince: s.pastDueSince ? new Date(s.pastDueSince) : null,
-            provider: s.provider ?? null,
+    // An older message arriving late (a retry) doesn't overwrite what a newer one said.
+    const newer = !same || !stored?.eventAt || at >= new Date(stored.eventAt);
+    if (newer)
+      await this.workspaces.updateOne(
+        { _id: wsId },
+        {
+          $set: {
+            subscription: {
+              id: s.subscriptionId,
+              status: s.status,
+              planKey: s.planKey,
+              cancelAtPeriodEnd: !!s.cancelAtPeriodEnd,
+              currentPeriodEnd: periodEnd,
+              pastDueSince: s.pastDueSince ? new Date(s.pastDueSince) : null,
+              provider: s.provider ?? null,
+              eventAt: at,
+              startedAt: (same && stored?.startedAt) || null,
+            },
           },
         },
-      },
-    );
+      );
 
     if ((ev.name === 'subscription.activated' || ev.name === 'subscription.renewed') && ev.order) {
+      // After a downgrade the renewal charge is for the new plan while the message may still name
+      // the old one: the plan is the one whose price was charged.
+      const order = ev.order;
+      const target =
+        [s.pendingPlanKey, s.planKey]
+          .map((k) => planFromKey(k ?? null))
+          .find((p) => p && PLAN_PRICES[p.plan][p.interval] === order.amountCents) ?? named;
       const paidUp = isPaidUp(ws);
       await this.fulfill(
         {
-          id: ev.order.merchantOrderRef,
+          id: order.merchantOrderRef,
           paid: true,
           open: false,
-          amountCents: ev.order.amountCents,
-          currency: ev.order.currency,
-          paymentIntentId: ev.order.merchantOrderRef,
+          amountCents: order.amountCents,
+          currency: order.currency,
+          paymentIntentId: order.merchantOrderRef,
           metadata: {
             workspaceId: ref,
             kind: 'plan',
@@ -550,35 +579,116 @@ export class PaymentsService implements OnApplicationBootstrap {
             subscriptionId: s.subscriptionId,
           },
         },
-        { until: periodEnd ?? undefined },
+        // A little past the period end: the card is charged an hour or so after it.
+        { until: periodEnd ? new Date(periodEnd.getTime() + SUBSCRIPTION_MARGIN_MS) : undefined },
       );
       return;
     }
-    if (ev.name === 'subscription.plan_changed') return this.subscriptionPlanChanged(ev, wsId, target.plan);
+    if (ev.name === 'subscription.plan_changed') return this.subscriptionPlanChanged(ev, wsId, named.plan);
     if (ev.name === 'subscription.past_due' && s.pastDueSince) {
-      // Fourteen days to pay before indexx Pay ends the plan: access stays meanwhile.
+      // Fourteen days to pay before indexx Pay ends the plan: access stays (or comes back) meanwhile,
+      // for a subscription that has paid before.
+      if (!(await this.lastSubscriptionCharge(wsId, s.subscriptionId))) return;
       const grace = new Date(new Date(s.pastDueSince).getTime() + 14 * 86_400_000);
-      if (isPaidUp(ws) && ws.proUntil && ws.proUntil < grace)
-        await this.workspaces.updateOne({ _id: wsId, proUntil: ws.proUntil }, { $set: { proUntil: grace } });
+      if (ws.proUntil && ws.proUntil >= grace) return;
+      const plan = ws.plan === 'free' ? named.plan : ws.plan;
+      const res = await this.workspaces.updateOne(
+        { _id: wsId, plan: ws.plan, proUntil: ws.proUntil ?? null },
+        { $set: { plan, proUntil: grace } },
+      );
+      if (res.matchedCount && plan !== ws.plan)
+        await this.workspaces.updateMany({ parentWorkspaceId: wsId }, { $set: { plan } });
       return;
     }
-    if (ev.name === 'subscription.ended' && ws.plan !== 'free' && stored?.id === s.subscriptionId) {
-      const now = new Date();
-      // Prepaid time bought on top of the subscription stays theirs.
-      const subscriptionUntil = (periodEnd?.getTime() ?? 0) + 15 * 86_400_000;
-      if (ws.proUntil && ws.proUntil.getTime() > subscriptionUntil) return;
-      const res = await this.workspaces.updateOne(
-        { _id: wsId, plan: ws.plan },
-        { $set: { plan: 'free', proUntil: now, planEndedAt: now, lastPlan: ws.plan } },
-      );
-      if (!res.matchedCount) return;
-      await this.workspaces.updateMany({ parentWorkspaceId: wsId }, { $set: { plan: 'free' } });
-      await this.credits.expirePlanCredits({
-        workspaceId: wsId,
-        key: `expire:ipsub:${s.subscriptionId}`,
-        reason: `${label(ws.plan)} ended`,
-      });
+    if (ev.name === 'subscription.ended') await this.subscriptionEnded(wsId, s.subscriptionId);
+  }
+
+  /** The newest charge of this subscription that Jack applied. */
+  private async lastSubscriptionCharge(wsId: Types.ObjectId, subscriptionId: string) {
+    const rows = await this.payments.find({ workspaceId: wsId, subscriptionId }).lean<PaymentRow[]>();
+    return (
+      rows
+        .filter((r) => r.appliedAs)
+        .sort((a, b) => (b.paidAt?.getTime() ?? 0) - (a.paidAt?.getTime() ?? 0))[0] ?? null
+    );
+  }
+
+  /**
+   * The subscription ended (not paid within the 14 days, refunded, or cancelled and run out).
+   * Only what it paid for goes: a refunded charge is shown refunded, and prepaid time bought
+   * beyond it stays.
+   */
+  private async subscriptionEnded(wsId: Types.ObjectId, subscriptionId: string) {
+    const last = await this.lastSubscriptionCharge(wsId, subscriptionId);
+    if (!last) return; // it never charged: nothing of it to take back
+    if (this.checkout instanceof IndexxPayCheckout) {
+      const order = await this.checkout.orderState(last.sessionId).catch(() => null);
+      if (order && order.refundedCents > 0) {
+        const full = order.refundedCents >= last.amountCents;
+        await this.payments.updateOne(
+          { _id: last._id },
+          {
+            $set: full
+              ? {
+                  status: 'refunded',
+                  refundedCents: order.refundedCents,
+                  refundedAt: new Date(),
+                  applied: false,
+                  note: `Refunded on ${day(new Date())}. The plan ended.`,
+                }
+              : {
+                  refundedCents: order.refundedCents,
+                  note: `${usd(order.refundedCents)} of this payment was refunded.`,
+                },
+          },
+        );
+      }
     }
+    const ws = await this.workspaces.findById(wsId).lean();
+    if (!ws || ws.plan === 'free') return;
+    // Prepaid time bought on top of the subscription stays theirs.
+    if (ws.proUntil && last.until && ws.proUntil.getTime() > new Date(last.until).getTime() + 15 * 86_400_000)
+      return;
+    const now = new Date();
+    const res = await this.workspaces.updateOne(
+      { _id: wsId, plan: ws.plan },
+      { $set: { plan: 'free', proUntil: now, planEndedAt: now, lastPlan: ws.plan } },
+    );
+    if (!res.matchedCount) return;
+    await this.workspaces.updateMany({ parentWorkspaceId: wsId }, { $set: { plan: 'free' } });
+    await this.credits.expirePlanCredits({
+      workspaceId: wsId,
+      key: `expire:ipsub:${subscriptionId}`,
+      reason: `${label(ws.plan)} ended`,
+    });
+  }
+
+  /**
+   * A sign-up that starts later (after prepaid days) sends nothing until its first charge: ask
+   * indexx Pay where it stands, so the billing page can show it and offer Manage plan.
+   */
+  async syncSubscription(ws: WorkspaceDocument): Promise<void> {
+    const stored = ws.subscription;
+    if (!(this.checkout instanceof IndexxPayCheckout) || !stored || stored.status !== 'incomplete') return;
+    const list = await this.checkout.subscriptionsFor(String(ws._id)).catch(() => []);
+    const s = list.find((x) => x.subscriptionId === stored.id);
+    if (!s || s.status === 'incomplete') return;
+    await this.workspaces.updateOne(
+      { _id: ws._id, 'subscription.id': stored.id, 'subscription.status': 'incomplete' },
+      {
+        $set: {
+          subscription: {
+            ...stored,
+            status: s.status,
+            planKey: s.planKey,
+            cancelAtPeriodEnd: !!s.cancelAtPeriodEnd,
+            currentPeriodEnd: s.currentPeriodEnd ? new Date(s.currentPeriodEnd) : null,
+            pastDueSince: s.pastDueSince ? new Date(s.pastDueSince) : null,
+            provider: s.provider ?? null,
+          },
+        },
+      },
+    );
   }
 
   /** Up: the higher plan now, with its extra credits for the rest of this month. Down: the lower plan. */
@@ -662,6 +772,7 @@ export class PaymentsService implements OnApplicationBootstrap {
             until: plan?.until ?? undefined,
             credits,
             amountCents: session.amountCents,
+            ...(session.metadata.subscriptionId ? { subscriptionId: session.metadata.subscriptionId } : {}),
           },
         },
         { upsert: true },
@@ -738,6 +849,23 @@ export class PaymentsService implements OnApplicationBootstrap {
               : null;
         else if (!paidUp) action = 'start';
         else if (ws.plan === plan && ws.proUntil) action = 'extend';
+        // A subscription charge is never refunded here (that would end the plan): it takes over
+        // from a plan about to run out, or waits for staff.
+        if (!action && session.id.startsWith('sub:')) {
+          const ending = !ws.proUntil || ws.proUntil.getTime() - now.getTime() <= 2 * 86_400_000;
+          if (ending) action = 'start';
+          else {
+            this.logger.error(
+              { sessionId: session.id },
+              'Subscription charge overlaps paid time; left for staff',
+            );
+            await this.payments.updateOne(
+              { sessionId: session.id },
+              { $set: { note: 'Paid while another plan was still running; our team will sort it out.' } },
+            );
+            return;
+          }
+        }
         if (!action && again) {
           this.logger.warn({ sessionId: session.id }, 'Dispute won but the plan changed since; left as is');
           return;
@@ -754,7 +882,9 @@ export class PaymentsService implements OnApplicationBootstrap {
           action === 'start' ? PLAN_LIMITS[plan].monthlyCredits : action === 'upgrade' ? terms.credits : 0;
         const until =
           action !== 'upgrade' && untilOverride
-            ? untilOverride
+            ? action === 'extend' && ws.proUntil && ws.proUntil > untilOverride
+              ? ws.proUntil // never shorter than what was already paid for
+              : untilOverride
             : action === 'start'
               ? monthsAfter(now, months)
               : action === 'extend'
@@ -1094,4 +1224,16 @@ function planTerms(meta: Record<string, string | undefined>, known: PaymentRow |
     cents,
     credits: known?.credits ?? 0,
   };
+}
+
+/** A plan renewing through indexx Pay, or a sign-up still awaiting its first payment. */
+function renewsAutomatically(ws: { subscription?: { status: string; startedAt?: Date | null } | null }) {
+  const sub = ws.subscription;
+  if (!sub) return false;
+  if (sub.status === 'active' || sub.status === 'past_due') return true;
+  return (
+    sub.status === 'incomplete' &&
+    !!sub.startedAt &&
+    Date.now() - new Date(sub.startedAt).getTime() < SIGNUP_HOLD_MS
+  );
 }
