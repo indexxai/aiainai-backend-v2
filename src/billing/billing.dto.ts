@@ -113,6 +113,11 @@ export class SubscriptionShownDto {
   @ApiProperty({ description: 'A renewal failed; it must be paid within 14 days' }) paymentDue!: boolean;
 }
 
+export class SubscriptionRequestDto {
+  @ApiProperty({ enum: ['pro', 'plus'] }) plan!: 'pro' | 'plus';
+  @ApiProperty({ enum: ['month', 'year'] }) interval!: 'month' | 'year';
+}
+
 export class SubscriptionStartDto {
   @ApiProperty({ description: 'indexx Pay’s sign-up page, or its manage page' }) url!: string;
 }

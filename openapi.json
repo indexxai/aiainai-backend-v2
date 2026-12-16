@@ -3655,6 +3655,16 @@
       "post": {
         "operationId": "BillingController_subscribe",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubscriptionRequestDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "",
@@ -9187,6 +9197,29 @@
         "required": [
           "url",
           "reused"
+        ]
+      },
+      "SubscriptionRequestDto": {
+        "type": "object",
+        "properties": {
+          "plan": {
+            "type": "string",
+            "enum": [
+              "pro",
+              "plus"
+            ]
+          },
+          "interval": {
+            "type": "string",
+            "enum": [
+              "month",
+              "year"
+            ]
+          }
+        },
+        "required": [
+          "plan",
+          "interval"
         ]
       },
       "SubscriptionStartDto": {
