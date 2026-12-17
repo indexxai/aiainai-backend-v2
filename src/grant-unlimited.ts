@@ -20,7 +20,7 @@ import { WorkerModule } from './worker.module.js';
  *   passed with --password (one --email at a time), otherwise a random one nobody sees
  *   (they set their own with "Forgot password", or use Google with the same email).
  *   --password on an existing account replaces its password,
- * - Jack Personal with no end date (a hand-given plan: 2,000 plan credits every month, never
+ * - Jack Plus with no end date (a hand-given plan: 2,000 plan credits every month, never
  *   drops back to Free),
  * - plus top-up credits, which never expire (default 100,000, about $1,000 of AI use).
  *   Running it again on another day adds another top-up; the same day it adds nothing.
@@ -59,14 +59,14 @@ const creditsService = ctx.get(CreditsService);
 const users = workspaces.db.collection('user');
 
 console.log(`\nDatabase: ${workspaces.db.name}`);
-console.log(`Jack Personal with no end date + ${credits.toLocaleString()} top-up credits.\n`);
+console.log(`Jack Plus with no end date + ${credits.toLocaleString()} top-up credits.\n`);
 
 for (const email of emails) {
   let user = await users.findOne({ email });
   if (user) {
     const current = await workspaces.findOne({ ownerUserId: String(user._id), kind: 'personal', deletedAt: null }).lean();
     const bal = current ? await creditsService.balance(current._id) : null;
-    const plan = current ? `${current.plan === 'pro' ? 'Jack Personal' : 'Jack Free'}${current.plan === 'pro' ? (current.proUntil ? ` until ${current.proUntil.toISOString().slice(0, 10)}` : ', no end date') : ''}` : 'no workspace';
+    const plan = current ? `${current.plan === 'pro' ? 'Jack Plus' : 'Jack Free'}${current.plan === 'pro' ? (current.proUntil ? ` until ${current.proUntil.toISOString().slice(0, 10)}` : ', no end date') : ''}` : 'no workspace';
     console.log(`• ${email}: account exists; ${plan}; credits ${bal ? `${bal.plan.toLocaleString()} plan + ${bal.topup.toLocaleString()} top-up` : 'none'}.`);
   } else {
     console.log(`• ${email}: account missing.`);
@@ -106,7 +106,7 @@ for (const email of emails) {
     await creditsService.expirePlanCredits({
       workspaceId: ws._id,
       key: `unlimited-upgrade:${ws._id.toHexString()}`,
-      reason: 'Free plan credits replaced by Jack Personal',
+      reason: 'Free plan credits replaced by Jack Plus',
     });
     await creditsService.grant({
       workspaceId: ws._id,
@@ -115,10 +115,10 @@ for (const email of emails) {
       key: `unlimited-plan:${ws._id.toHexString()}`,
       reason: `${PLAN_LIMITS.pro.label} · given by hand, no end date`,
     });
-    console.log('  plan: Free → Jack Personal (no end date).');
+    console.log('  plan: Free → Jack Plus (no end date).');
   } else {
     await workspaces.updateOne({ _id: ws._id }, { $set: { proUntil: null } });
-    console.log('  plan: already Jack Personal; end date removed.');
+    console.log('  plan: already Jack Plus; end date removed.');
   }
 
   if (credits > 0) {

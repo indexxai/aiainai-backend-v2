@@ -2,7 +2,7 @@ import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Types, type HydratedDocument } from 'mongoose';
 import { baseSchemaOptions } from '../schema-options.js';
 
-/** Free, Jack Personal (`pro`) and Jack Plus (`plus`). Paid plans are bought by the month or the year. */
+/** Free, Jack Plus (`pro`) and Jack Power (`plus`). Paid plans are bought by the month or the year. */
 export const PLANS = ['free', 'pro', 'plus'] as const;
 /** How a paid plan was last bought: a month or a year at a time (one payment each, nothing automatic). */
 export const PLAN_INTERVALS = ['month', 'year'] as const;

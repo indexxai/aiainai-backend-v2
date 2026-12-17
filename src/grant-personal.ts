@@ -9,7 +9,7 @@ import { PLAN_LIMITS, monthsAfter } from './plans/plans.config.js';
 import { WorkerModule } from './worker.module.js';
 
 /**
- * Gives one person a month of Jack Personal by hand, exactly as a paid month would.
+ * Gives one person a month of Jack Plus by hand, exactly as a paid month would.
  * Usage: `nest build && node dist/grant-personal.js <email> [--apply]` (dry run without --apply).
  */
 const [email, flag] = process.argv.slice(2);
@@ -34,7 +34,7 @@ const key = `manual:${ws._id.toHexString()}:${now.toISOString()}`;
 // after the one already paid for. A plan given by hand, or Plus, is left alone.
 const quote = quotePlan(ws, 'pro', 'month', now);
 if (!quote || quote.kind === 'upgrade')
-  throw new Error(`Can't add a month of Jack Personal: the account is on ${ws.plan}${ws.proUntil ? '' : ' (given by hand, no end date)'}.`);
+  throw new Error(`Can't add a month of Jack Plus: the account is on ${ws.plan}${ws.proUntil ? '' : ' (given by hand, no end date)'}.`);
 const start = quote.kind === 'buy';
 const set = start
   ? { plan: 'pro', proUntil: quote.until, planInterval: 'month', planBoughtAt: now, planAnchor: now, periodStart: now, periodEnd: monthsAfter(now, 1) }

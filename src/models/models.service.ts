@@ -152,7 +152,7 @@ export class ModelsService {
     if (!allowedOn(model, plan))
       throw new AppError(
         'upgrade_required',
-        `${model.name} is on the Jack Personal plan.`,
+        `${model.name} is on the Jack Plus plan.`,
         HttpStatus.FORBIDDEN,
         {
           model: model.key,
@@ -194,7 +194,7 @@ export class ModelsService {
     if (!allowedOn(model, plan))
       throw new AppError(
         'upgrade_required',
-        `${model.name} is on the Jack Personal plan.`,
+        `${model.name} is on the Jack Plus plan.`,
         HttpStatus.FORBIDDEN,
         {
           model: model.key,

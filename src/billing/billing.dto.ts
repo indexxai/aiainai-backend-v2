@@ -28,13 +28,13 @@ export class PlanInfoDto {
 
 export class EndedPlanDto {
   @ApiProperty({ enum: ['pro', 'plus'] }) plan!: 'pro' | 'plus';
-  @ApiProperty({ example: 'Jack Personal' }) label!: string;
+  @ApiProperty({ example: 'Jack Plus' }) label!: string;
   @ApiProperty() at!: string;
 }
 
 export class PlanOfferDto {
   @ApiProperty({ enum: ['pro', 'plus'] }) plan!: 'pro' | 'plus';
-  @ApiProperty({ example: 'Jack Plus' }) label!: string;
+  @ApiProperty({ example: 'Jack Power' }) label!: string;
   @ApiProperty({ enum: ['month', 'year'] }) interval!: 'month' | 'year';
   @ApiProperty({
     enum: ['buy', 'renew', 'upgrade'],

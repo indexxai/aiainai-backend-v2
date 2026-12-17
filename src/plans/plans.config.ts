@@ -13,8 +13,8 @@ export const PLAN_LIMITS: Record<
 > = {
   free: { monthlyCredits: FREE_MONTHLY, storageBytes: 1 * 1024 ** 3, label: 'Jack Free', historyDays: 7 },
   // Paid plans (by the month or the year): their credits refill every month while paid up.
-  pro: { monthlyCredits: 2000, storageBytes: 20 * 1024 ** 3, label: 'Jack Personal', historyDays: 90 },
-  plus: { monthlyCredits: 7500, storageBytes: 20 * 1024 ** 3, label: 'Jack Plus', historyDays: 90 },
+  pro: { monthlyCredits: 2000, storageBytes: 20 * 1024 ** 3, label: 'Jack Plus', historyDays: 90 },
+  plus: { monthlyCredits: 7500, storageBytes: 20 * 1024 ** 3, label: 'Jack Power', historyDays: 90 },
 };
 
 /** Higher plans include everything in lower ones. */

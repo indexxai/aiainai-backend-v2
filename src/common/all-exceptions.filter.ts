@@ -32,7 +32,7 @@ const SAFE_MESSAGE: Record<ErrorCode, string> = {
   payload_too_large: 'That file or request is too large.',
   rate_limited: 'Too many requests. Please wait a moment and try again.',
   insufficient_credits: 'You don’t have enough credits for this.',
-  upgrade_required: 'This needs the Jack Personal plan.',
+  upgrade_required: 'This needs the Jack Plus plan.',
   model_unavailable: 'That model isn’t available right now. Try Auto or another model.',
   service_unavailable: 'This is temporarily unavailable. Please try again shortly.',
   internal_error: 'Something went wrong on our side. Your work is saved; please try again.',
