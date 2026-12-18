@@ -75,7 +75,8 @@ describe('IndexxPayCheckout', () => {
     expect(sent.body.successUrl).toBe(`https://jack.example/settings/billing/paid?checkout=${out.id}`);
     expect(sent.body.amountCents).toBe(2000);
     expect(sent.body.lineItems).toEqual([
-      { name: 'Jack Personal, 1 month', quantity: 1, unitAmountCents: 2000 },
+      // As people see it on Jack: the server's own name for this plan is Jack Personal.
+      { name: 'Jack Plus, 1 month', quantity: 1, unitAmountCents: 2000 },
     ]);
     expect(sent.body.metadata).toEqual({ workspaceId: 'w1' });
   });

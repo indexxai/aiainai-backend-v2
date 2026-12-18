@@ -101,7 +101,7 @@ export interface Checkout {
   /** Give all the money back. `key` stops a retry from refunding twice. */
   refund(paymentIntentId: string, key: string): Promise<void>;
   /** Verify a webhook's signature and read it. Throws when the signature doesn't match. */
-  parseWebhook(raw: Buffer, signature: string): CheckoutEvent;
+  parseWebhook(raw: Buffer, signature: string, from?: 'stripe' | 'indexx_pay'): CheckoutEvent;
 }
 
 function fromStripe(s: Stripe.Checkout.Session): CheckoutSession {
