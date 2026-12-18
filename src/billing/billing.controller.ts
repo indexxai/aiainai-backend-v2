@@ -213,7 +213,7 @@ export class BillingController {
     if (!signature || !Buffer.isBuffer(req.body))
       throw new AppError('bad_request', 'Not a Stripe webhook.', HttpStatus.BAD_REQUEST);
     try {
-      await this.payments.webhook(req.body, signature);
+      await this.payments.webhook(req.body, signature, 'stripe');
     } catch (err) {
       if ((err as { type?: string }).type === 'StripeSignatureVerificationError')
         throw new AppError('bad_request', 'Webhook signature does not match.', HttpStatus.BAD_REQUEST);
@@ -234,7 +234,7 @@ export class BillingController {
     if (!signature || !Buffer.isBuffer(req.body))
       throw new AppError('bad_request', 'Not an indexx Pay webhook.', HttpStatus.BAD_REQUEST);
     try {
-      await this.payments.webhook(req.body, signature);
+      await this.payments.webhook(req.body, signature, 'indexx_pay');
     } catch (err) {
       // A Stripe error here means Stripe takes the payments, not indexx Pay.
       if (

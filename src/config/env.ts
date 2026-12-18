@@ -74,6 +74,11 @@ export const envSchema = z.object({
   INDEXX_PAY_GATEWAY_KEY: optionalSecret,
   INDEXX_PAY_GATEWAY_WEBHOOK_SECRET: optionalSecret,
   INDEXX_PAY_GATEWAY_URL: z.string().url().default('https://test.api.v1.indexx.ai'),
+  /**
+   * "off" sends new payments back to Stripe while the key stays: plans that already renew through
+   * indexx Pay, refunds and payments on their way keep working. Removing the key would drop them.
+   */
+  INDEXX_PAY_CHECKOUT: z.enum(['on', 'off']).default('on'),
   /** Upscale and Remove background in AI Image (Stability AI). Without it those two tools are hidden. */
   STABILITY_API_KEY: optionalSecret,
   STABILITY_UPSCALE_PATH: z.string().startsWith('/').optional(),

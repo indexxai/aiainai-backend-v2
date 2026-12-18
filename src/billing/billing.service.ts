@@ -9,7 +9,8 @@ import { ModelsService } from '../models/models.service.js';
 import { PLAN_LIMITS } from '../plans/plans.config.js';
 import type { BillingSummaryDto, HistoryDto, HistoryItemDto } from './billing.dto.js';
 import { CHECKOUT, type Checkout } from './checkout.js';
-import { IndexxPayCheckout, planFromKey } from './indexxPayCheckout.js';
+import { offersIndexxPay } from './checkoutSwitch.js';
+import { planFromKey } from './indexxPayCheckout.js';
 import { planOffers } from './payments.logic.js';
 
 export const TOOL_LABELS: Record<string, string> = {
@@ -105,9 +106,9 @@ export class BillingService {
       })),
       payments: this.checkout.mode,
       // Who takes the money, so the billing screens name the right one.
-      checkoutProvider: this.checkout instanceof IndexxPayCheckout ? 'indexx_pay' : 'stripe',
+      checkoutProvider: offersIndexxPay(this.checkout) ? 'indexx_pay' : 'stripe',
       // Plans that renew run on indexx Pay only.
-      subscriptions: this.checkout instanceof IndexxPayCheckout,
+      subscriptions: offersIndexxPay(this.checkout),
       subscription: subscriptionShown(ws.subscription),
       credits: { ...bal, monthly: limits.monthlyCredits },
       // Files arrive in a later milestone; nothing is stored yet.

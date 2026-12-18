@@ -22,6 +22,11 @@ export const INDEXX_PAY_PREFIX = 'ipgw_';
 
 /** Plans that renew on indexx Pay: one per plan and term. Names as people see them on Jack. */
 export const SUBSCRIPTION_PLAN_NAMES: Record<PaidPlan, string> = { pro: 'Jack Plus', plus: 'Jack Power' };
+/** Jack's server says Jack Personal and Jack Plus; people see Jack Plus and Jack Power (as the web app does). */
+export const shownPlanNames = (text: string) =>
+  text.replace(/\bJack (Personal|Plus)\b/g, (_, name: string) =>
+    name === 'Personal' ? 'Jack Plus' : 'Jack Power',
+  );
 const INTERVAL_KEYS: PlanInterval[] = ['month', 'year'];
 
 export const planKeyFor = (plan: PaidPlan, interval: PlanInterval) => `${plan}-${interval}`;
@@ -138,12 +143,14 @@ export class IndexxPayCheckout implements Checkout {
         merchantOrderRef: ref,
         amountCents: input.amountCents,
         currency: 'usd',
-        description: `${input.name}. ${input.description}`.slice(0, 200),
+        description: shownPlanNames(`${input.name}. ${input.description}`).slice(0, 200),
         customerEmail: input.email,
         successUrl: input.successUrl.replace('{CHECKOUT_SESSION_ID}', ref),
         cancelUrl: input.cancelUrl,
         metadata: input.metadata,
-        lineItems: [{ name: input.name.slice(0, 120), quantity: 1, unitAmountCents: input.amountCents }],
+        lineItems: [
+          { name: shownPlanNames(input.name).slice(0, 120), quantity: 1, unitAmountCents: input.amountCents },
+        ],
       },
     });
     return { id: ref, url: order.checkoutUrl };

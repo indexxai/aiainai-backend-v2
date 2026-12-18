@@ -19,7 +19,8 @@ import {
   type DisputeEvent,
   type RefundEvent,
 } from './checkout.js';
-import { IndexxPayCheckout, IndexxPayError, planFromKey, planKeyFor } from './indexxPayCheckout.js';
+import { CheckoutSwitch, indexxPayOf, offersIndexxPay, type WebhookSource } from './checkoutSwitch.js';
+import { IndexxPayError, planFromKey, planKeyFor } from './indexxPayCheckout.js';
 import {
   PLAN_PRICES,
   TERM_MONTHS,
@@ -221,7 +222,9 @@ export class PaymentsService implements OnApplicationBootstrap {
       .lean<PaymentRow[]>();
     if (open?.url) {
       const session = await this.checkout.retrieve(open.sessionId).catch(() => null);
-      if (session?.open && !session.paid && !opts.fresh) return { url: open.url, reused: true };
+      // Started before payments moved to the other provider: close it and start there.
+      const here = !(this.checkout instanceof CheckoutSwitch) || this.checkout.isOffered(open.sessionId);
+      if (session?.open && !session.paid && !opts.fresh && here) return { url: open.url, reused: true };
       if (session?.paid) await this.fulfill(session);
       else {
         await this.checkout
@@ -401,8 +404,8 @@ export class PaymentsService implements OnApplicationBootstrap {
   }
 
   /** Stripe webhook. Throws on a bad signature (answered 400 so Stripe shows it). */
-  async webhook(raw: Buffer, signature: string): Promise<void> {
-    const event = this.checkout.parseWebhook(raw, signature);
+  async webhook(raw: Buffer, signature: string, from?: WebhookSource): Promise<void> {
+    const event = this.checkout.parseWebhook(raw, signature, from);
     if (event.type === 'paid') await this.fulfill(event.session);
     if (event.type === 'expired') await this.ended(event.sessionId, 'expired');
     if (event.type === 'failed') await this.ended(event.sessionId, 'failed');
@@ -421,7 +424,8 @@ export class PaymentsService implements OnApplicationBootstrap {
     body: { plan: PaidPlan; interval: PlanInterval },
     appUrl: string,
   ): Promise<{ url: string }> {
-    if (!(this.checkout instanceof IndexxPayCheckout))
+    const indexxPay = indexxPayOf(this.checkout);
+    if (!indexxPay || !offersIndexxPay(this.checkout))
       throw new AppError('bad_request', 'Plans that renew are not available here.', HttpStatus.BAD_REQUEST);
     const live = ws.subscription && ['active', 'past_due', 'cancelled'].includes(ws.subscription.status);
     if (live)
@@ -438,12 +442,12 @@ export class PaymentsService implements OnApplicationBootstrap {
         'Your plan doesn’t end, so there is nothing to renew.',
         HttpStatus.CONFLICT,
       );
-    await this.checkout.ensurePlans();
+    await indexxPay.ensurePlans();
     const planKey = planKeyFor(body.plan, body.interval);
     const base = `${appUrl.replace(/\/+$/, '')}/settings/billing/plans`;
     let out: { id: string; url: string };
     try {
-      out = await this.checkout.subscribe({
+      out = await indexxPay.subscribe({
         planKey,
         customerRef: String(ws._id),
         email: user.email,
@@ -484,13 +488,10 @@ export class PaymentsService implements OnApplicationBootstrap {
 
   /** indexx Pay's manage page for the workspace's plan that renews. */
   async manageUrl(ws: WorkspaceDocument): Promise<string> {
-    if (
-      !(this.checkout instanceof IndexxPayCheckout) ||
-      !ws.subscription ||
-      ws.subscription.status === 'ended'
-    )
+    const indexxPay = indexxPayOf(this.checkout);
+    if (!indexxPay || !ws.subscription || ws.subscription.status === 'ended')
       throw new AppError('not_found', 'You have no plan that renews.', HttpStatus.NOT_FOUND);
-    return this.checkout.manageUrl(ws.subscription.id);
+    return indexxPay.manageUrl(ws.subscription.id);
   }
 
   /**
@@ -631,8 +632,9 @@ export class PaymentsService implements OnApplicationBootstrap {
   private async subscriptionEnded(wsId: Types.ObjectId, subscriptionId: string) {
     const last = await this.lastSubscriptionCharge(wsId, subscriptionId);
     if (!last) return; // it never charged: nothing of it to take back
-    if (this.checkout instanceof IndexxPayCheckout) {
-      const order = await this.checkout.orderState(last.sessionId).catch(() => null);
+    const indexxPay = indexxPayOf(this.checkout);
+    if (indexxPay) {
+      const order = await indexxPay.orderState(last.sessionId).catch(() => null);
       if (order && order.refundedCents > 0) {
         const full = order.refundedCents >= last.amountCents;
         await this.payments.updateOne(
@@ -679,8 +681,9 @@ export class PaymentsService implements OnApplicationBootstrap {
    */
   async syncSubscription(ws: WorkspaceDocument): Promise<void> {
     const stored = ws.subscription;
-    if (!(this.checkout instanceof IndexxPayCheckout) || !stored || stored.status !== 'incomplete') return;
-    const list = await this.checkout.subscriptionsFor(String(ws._id)).catch(() => []);
+    const indexxPay = indexxPayOf(this.checkout);
+    if (!indexxPay || !stored || stored.status !== 'incomplete') return;
+    const list = await indexxPay.subscriptionsFor(String(ws._id)).catch(() => []);
     const s = list.find((x) => x.subscriptionId === stored.id);
     if (!s || s.status === 'incomplete') return;
     await this.workspaces.updateOne(
