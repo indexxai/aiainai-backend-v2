@@ -15,8 +15,8 @@ export const PACK_IDS = Object.keys(TOPUP_PACKS) as PackId[];
  * plan's credits refill every month while it is paid up. A year costs ten months.
  */
 export const PLAN_PRICES = {
-  pro: { label: 'Jack Plus', month: 2000, year: 20000 },
-  plus: { label: 'Jack Power', month: 5000, year: 50000 },
+  pro: { label: 'Jack Personal', month: 2000, year: 20000 },
+  plus: { label: 'Jack Plus', month: 5000, year: 50000 },
 } as const;
 export type PaidPlan = keyof typeof PLAN_PRICES;
 export const PAID_PLANS = Object.keys(PLAN_PRICES) as PaidPlan[];

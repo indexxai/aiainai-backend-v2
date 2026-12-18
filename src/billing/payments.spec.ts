@@ -199,9 +199,9 @@ describe('PaymentsService', () => {
     expect(await balance()).toBe(2000);
     const listed = await svc.list(await doc());
     expect(listed.items.map((i) => i.item)).toEqual([
-      'Jack Plus, 1 year more',
-      'Jack Plus, 1 month more',
-      'Jack Plus, 1 month',
+      'Jack Personal, 1 year more',
+      'Jack Personal, 1 month more',
+      'Jack Personal, 1 month',
     ]);
     // Each says until when it paid, and the credits each month.
     expect(listed.items[0]).toMatchObject({
@@ -246,7 +246,7 @@ describe('PaymentsService', () => {
     expect(await plain()).toMatchObject({ plan: 'plus', proUntil: end, planInterval: 'month' });
     expect(await balance()).toBe(2000 + 2750);
     expect(await row(id)).toMatchObject({ fromPlan: 'pro', planKind: 'upgrade', appliedAs: 'upgrade' });
-    expect((await svc.list(await doc())).items[0]!.item).toBe('Upgrade to Jack Power');
+    expect((await svc.list(await doc())).items[0]!.item).toBe('Upgrade to Jack Plus');
   });
 
   it('a second click goes back to the open checkout; “start over” closes it', async () => {

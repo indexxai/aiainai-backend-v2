@@ -310,8 +310,8 @@ export class ImagesService implements OnModuleInit, OnModuleDestroy {
       throw new AppError(
         'upgrade_required',
         tool === 'upscale'
-          ? 'Upscaling is on the Jack Plus plan.'
-          : 'Removing backgrounds is on the Jack Plus plan.',
+          ? 'Upscaling is on the Jack Personal plan.'
+          : 'Removing backgrounds is on the Jack Personal plan.',
         HttpStatus.FORBIDDEN,
         { requiredPlan: TOOL_PLAN },
       );
